@@ -36,6 +36,7 @@ void     update_kbd_state(device_t *, hid_keyboard_report_t *, uint8_t);
 void     update_remote_kbd_state(device_t *, hid_keyboard_report_t *);
 void     combine_kbd_states(device_t *, hid_keyboard_report_t *);
 void     combine_kbd_states_for_pc(device_t *, hid_keyboard_report_t *);
+void     key_routing_release_away(device_t *);
 
 /*==============================================================================
  *  Keyboard Report Processing

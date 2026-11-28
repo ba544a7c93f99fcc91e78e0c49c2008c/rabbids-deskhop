@@ -28,7 +28,7 @@ modèle mental d'un projet à l'autre.
 
 ---
 
-> Voir aussi [NUMPAD.md](NUMPAD.md) : le pavé numérique et Ctrl droit peuvent
+> Voir aussi [KEY_ROUTING.md](KEY_ROUTING.md) : le pavé numérique et Ctrl droit peuvent
 > rester réservés au PC A même quand la sortie active est B, pour piloter
 > l'injection pendant qu'on travaille sur B.
 

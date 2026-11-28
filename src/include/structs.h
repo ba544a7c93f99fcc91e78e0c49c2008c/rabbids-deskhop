@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include "flash.h"
 #include "leader.h"
-#include "numpad.h"
+#include "key_routing.h"
 #include "packet.h"
 #include "screen.h"
 
@@ -178,12 +178,13 @@ typedef struct {
        tap(s) of the leader key are withheld from the PC, a selector then switches. */
     leader_state_t leader[MAX_DEVICES];
 
-    /* Numeric keypad pinned to output A (numpad.c, keyboard.c send_key). Runtime
-       only: starts from NUMPAD_TO_OUTPUT_A, toggled by the hotkey, not persisted. */
-    bool numpad_to_a;             // While B is active, keypad keys + Right Ctrl still go to A (synced to the other board)
-    numpad_route_t numpad_route;  // What the split sent to each PC (keyboard board)
-    bool numpad_toggle_latched;   // Toggle hotkey fired: Num Lock withheld until released...
-    uint8_t numpad_toggle_itf;    // ... on this keyboard interface
+    /* Key routing rules (key_routing.conf, key_routing.c, keyboard.c send_key).
+       Runtime only: starts from KEY_ROUTING_ENABLED, toggled by the hotkey,
+       synced to the other board, not persisted. */
+    bool routing_enabled;          // Pinned keys go to their PC whatever the active output
+    route_state_t route;           // What the split sent to each PC (keyboard board)
+    bool routing_toggle_latched;   // Toggle hotkey fired: its key withheld until released...
+    uint8_t routing_toggle_itf;    // ... on this keyboard interface
 
     /* USB identity cloning (replicate the keyboard's VID/PID/strings on the outputs) */
     usb_identity_t present_identity;        // Identity currently announced to the host

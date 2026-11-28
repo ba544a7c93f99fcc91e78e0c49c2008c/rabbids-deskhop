@@ -82,29 +82,15 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     send_value(state->switch_lock, SWITCH_LOCK_MSG);
 }
 
-/* This key combo turns the numeric keypad (+ Right Ctrl) pinned to output A on
-   or off, on both boards: the receiving board needs the same setting to keep
-   only its own share of its local keyboards (see combine_kbd_states_for_pc). */
-/* Turning the split off while a keypad key or Right Ctrl is held on A: release
-   it there, or it sticks. */
-static void numpad_release_on_a(device_t *state) {
-    if (!state->numpad_to_a || !state->numpad_route.down_on_a)
-        return;
+/* This key combo turns the key routing rules (key_routing.conf) on or off, on
+   both boards: the receiving board needs the same setting to keep only its own
+   share of its local keyboards (see combine_kbd_states_for_pc). */
+void key_routing_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
+    key_routing_release_away(state);
 
-    hid_keyboard_report_t empty_report = {0};
-
-    if (BOARD_ROLE == OUTPUT_A)
-        queue_kbd_report(&empty_report, state);
-    else
-        queue_packet((uint8_t *)&empty_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
-}
-
-void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
-    numpad_release_on_a(state);
-
-    state->numpad_to_a ^= 1;
-    numpad_route_reset(&state->numpad_route);
-    send_value(state->numpad_to_a, NUMPAD_TO_A_MSG);
+    state->routing_enabled ^= 1;
+    route_state_reset(&state->route);
+    send_value(state->routing_enabled, KEY_ROUTING_MSG);
 }
 
 /* This key combo toggles gaming mode */
@@ -275,16 +261,17 @@ void handle_set_report_msg(uart_packet_t *packet, device_t *state) {
 }
 
 /* Process request to block mouse from switching, update internal state */
-/* The other board toggled the numeric keypad pinned to output A */
-void handle_numpad_to_a_msg(uart_packet_t *packet, device_t *state) {
+/* The other board toggled the key routing rules */
+void handle_key_routing_msg(uart_packet_t *packet, device_t *state) {
     bool enable = packet->data[0] ? true : false;
 
-    /* Same as the hotkey: a key this board's keyboard holds on A is released. */
+    /* Same as the hotkey: a pinned key this board's keyboard holds on the other
+       PC is released there. */
     if (!enable)
-        numpad_release_on_a(state);
+        key_routing_release_away(state);
 
-    state->numpad_to_a = enable;
-    numpad_route_reset(&state->numpad_route);
+    state->routing_enabled = enable;
+    route_state_reset(&state->route);
 }
 
 void handle_switch_lock_msg(uart_packet_t *packet, device_t *state) {

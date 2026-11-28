@@ -41,12 +41,14 @@ hotkey_combo_t hotkeys[] = {
      .acknowledge    = true,
      .action_handler = &screenlock_hotkey_handler},
 
-    /* Numeric keypad + Right Ctrl pinned to output A: on / off (not persisted, see NUMPAD.md) */
-    {.modifier       = KEYBOARD_MODIFIER_RIGHTCTRL,
-     .keys           = {HID_KEY_NUM_LOCK},
+#if KEY_ROUTING_TOGGLE_KEY
+    /* Key routing rules on / off (key_routing.conf `toggle`, not persisted, see KEY_ROUTING.md) */
+    {.modifier       = KEY_ROUTING_TOGGLE_MOD,
+     .keys           = {KEY_ROUTING_TOGGLE_KEY},
      .key_count      = 1,
      .acknowledge    = true,
-     .action_handler = &numpad_to_a_hotkey_handler},
+     .action_handler = &key_routing_hotkey_handler},
+#endif
 
     /* Toggle gaming mode */
     {.modifier       = KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTSHIFT,
@@ -262,7 +264,7 @@ void release_all_keys(device_t *state) {
 
     /* Both boards release everything on an output switch, so neither PC holds
        anything the keypad split sent it. */
-    numpad_route_reset(&state->numpad_route);
+    route_state_reset(&state->route);
     
     static hid_keyboard_report_t empty_report = {0};
     queue_kbd_report(&empty_report, state);
@@ -349,57 +351,68 @@ static void route_kbd_report(hid_keyboard_report_t *report, uint8_t output, devi
     }
 }
 
-static void to_numpad_report(const hid_keyboard_report_t *src, numpad_report_t *dst) {
+static void to_route_report(const hid_keyboard_report_t *src, route_report_t *dst) {
     dst->modifier = src->modifier;
-    for (int i = 0; i < NUMPAD_KEYS && i < KEYS_IN_USB_REPORT; i++)
+    for (int i = 0; i < ROUTE_KEYS && i < KEYS_IN_USB_REPORT; i++)
         dst->keycode[i] = src->keycode[i];
 }
 
-/* Field by field: numpad_report_t has no `reserved` byte, so never memcpy. */
-static void from_numpad_report(const numpad_report_t *src, hid_keyboard_report_t *dst) {
+/* Field by field: route_report_t has no `reserved` byte, so never memcpy. */
+static void from_route_report(const route_report_t *src, hid_keyboard_report_t *dst) {
     memset(dst, 0, sizeof(*dst));
     dst->modifier = src->modifier;
-    for (int i = 0; i < NUMPAD_KEYS && i < KEYS_IN_USB_REPORT; i++)
+    for (int i = 0; i < ROUTE_KEYS && i < KEYS_IN_USB_REPORT; i++)
         dst->keycode[i] = src->keycode[i];
 }
 
-/* True while the keyboard is split: keypad + Right Ctrl to A, the rest to B. */
-static bool numpad_split_active(device_t *state) {
-    return state->numpad_to_a && state->active_output == OUTPUT_B;
+/* The rules of key_routing.conf, generated at build time (key_routing_config.h). */
+static const route_rules_t key_rules = {
+    .keys = {KEY_ROUTING_KEYS_A, KEY_ROUTING_KEYS_B},
+    .mods = {KEY_ROUTING_MODS_A, KEY_ROUTING_MODS_B},
+};
+
+/* The output that isn't active: where the keys pinned to it must still go. */
+static uint8_t away_output(device_t *state) {
+    return state->active_output == OUTPUT_A ? OUTPUT_B : OUTPUT_A;
 }
 
-/* Split the local keyboards between the two PCs (see NUMPAD.md). */
-static void split_local_kbd_states(device_t *state, numpad_report_t *pinned, numpad_report_t *rest) {
+/* True while the keyboard is split: some keys are pinned to the inactive PC. */
+static bool route_split_active(device_t *state) {
+    return state->routing_enabled && route_rules_any(&key_rules, away_output(state));
+}
+
+/* Split the local keyboards between the two PCs (see KEY_ROUTING.md). */
+static void split_local_kbd_states(device_t *state, route_report_t *to_away, route_report_t *rest) {
     hid_keyboard_report_t local;
-    numpad_report_t in;
+    route_report_t in;
 
     combine_local_kbd_states(state, &local);
-    to_numpad_report(&local, &in);
-    numpad_split(&in, pinned, rest);
+    to_route_report(&local, &in);
+    route_split(&in, &key_rules, away_output(state), to_away, rest);
 }
 
 /* What this board's PC must hold: the local keyboards (only this PC's share of
-   them while the keypad is split) plus what the other board sent. Without the
+   them while the keyboard is split) plus what the other board sent. Without the
    share, a board receiving a report would leak its own unsplit local keys to
    its PC: Right Ctrl + keypad 1 held on B's keyboard would ride along with text
    injected into B, a letter held on A's keyboard would stick on PC A. */
 void combine_kbd_states_for_pc(device_t *state, hid_keyboard_report_t *combined_report) {
-    if (!numpad_split_active(state)) {
+    if (!route_split_active(state)) {
         combine_kbd_states(state, combined_report);
         return;
     }
 
-    numpad_report_t pinned, rest;
-    split_local_kbd_states(state, &pinned, &rest);
-    from_numpad_report(BOARD_ROLE == OUTPUT_A ? &pinned : &rest, combined_report);
+    route_report_t to_away, rest;
+    split_local_kbd_states(state, &to_away, &rest);
+    from_route_report(BOARD_ROLE == state->active_output ? &rest : &to_away, combined_report);
     add_remote_kbd_state(state, combined_report);
 }
 
 /* Send one PC its share of the local keyboards: over UART as is (the other
    board adds its own share), or to our own PC merged with the remote state. */
-static void deliver_share(const numpad_report_t *share, uint8_t output, device_t *state) {
+static void deliver_share(const route_report_t *share, uint8_t output, device_t *state) {
     hid_keyboard_report_t report;
-    from_numpad_report(share, &report);
+    from_route_report(share, &report);
 
     if (output == BOARD_ROLE)
         add_remote_kbd_state(state, &report);
@@ -407,32 +420,43 @@ static void deliver_share(const numpad_report_t *share, uint8_t output, device_t
     route_kbd_report(&report, output, state);
 }
 
-/* Numeric keypad pinned to output A, while B is active: the keypad keys and
-   Right Ctrl go to A, everything else to B. Each PC gets a report only when its
-   part changed: typing on B doesn't spam A, and a keypad event doesn't
-   overwrite B's state (shared with COM injection from A). */
-static void send_key_numpad_split(device_t *state) {
-    numpad_report_t in, pinned, rest;
+/* Turning the rules off while a pinned key is held on the inactive PC: release
+   it there, or it sticks. */
+void key_routing_release_away(device_t *state) {
+    if (!state->routing_enabled || !state->route.away_down)
+        return;
+
+    hid_keyboard_report_t empty_report = {0};
+    route_kbd_report(&empty_report, away_output(state), state);
+}
+
+/* Split keyboard: pinned keys go to the inactive PC, everything else to the
+   active one. Each PC gets a report only when its part changed: typing on the
+   active PC doesn't spam the other one, and a pinned-key event doesn't
+   overwrite the active PC's state (shared with COM injection). */
+static void send_key_split(device_t *state) {
+    route_report_t in, to_away, rest;
     hid_keyboard_report_t local;
-    bool send_a, send_b;
+    bool send_away, send_rest;
+    uint8_t away = away_output(state);
 
     combine_local_kbd_states(state, &local);
-    to_numpad_report(&local, &in);
-    numpad_route(&in, &state->numpad_route, &pinned, &rest, &send_a, &send_b);
+    to_route_report(&local, &in);
+    route_step(&in, &key_rules, away, &state->route, &to_away, &rest, &send_away, &send_rest);
 
-    if (send_b)
-        deliver_share(&rest, OUTPUT_B, state);
-    if (send_a)
-        deliver_share(&pinned, OUTPUT_A, state);
+    if (send_rest)
+        deliver_share(&rest, state->active_output, state);
+    if (send_away)
+        deliver_share(&to_away, away, state);
 }
 
 /* If keys need to go locally, queue packet to kbd queue, else send them through UART */
 void send_key(hid_keyboard_report_t *report, device_t *state) {
-    /* Output B active: the keypad goes to A, the rest to B (see NUMPAD.md).
-       Output A active: the whole report goes to A unsplit, keypad included,
-       so A never gets two reports for one event. */
-    if (numpad_split_active(state)) {
-        send_key_numpad_split(state);
+    /* Keys pinned to the inactive PC go there, the rest to the active one (see
+       KEY_ROUTING.md). Nothing pinned to the inactive PC: the whole report
+       goes to the active one unsplit, so it never gets two reports for one event. */
+    if (route_split_active(state)) {
+        send_key_split(state);
         return;
     }
 
@@ -481,15 +505,15 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
     extract_kbd_data(raw_report, length, itf, iface, &new_report);
 
-    /* Right Ctrl + Num Lock (keypad toggle) fires once per press: until Num Lock
-       is released, it is withheld from every report, so a keypad key pressed
-       meanwhile neither re-fires the toggle (and gets swallowed) nor sends a
-       late Num Lock to a PC. */
-    if (state->numpad_toggle_latched && itf == state->numpad_toggle_itf) {
-        if (key_in_report(HID_KEY_NUM_LOCK, &new_report))
-            remove_key(&new_report, HID_KEY_NUM_LOCK);
+    /* The routing toggle (Right Ctrl + Num Lock by default) fires once per
+       press: until its key is released, it is withheld from every report, so a
+       pinned key pressed meanwhile neither re-fires the toggle (and gets
+       swallowed) nor sends a late toggle key to a PC. */
+    if (state->routing_toggle_latched && itf == state->routing_toggle_itf) {
+        if (key_in_report(KEY_ROUTING_TOGGLE_KEY, &new_report))
+            remove_key(&new_report, KEY_ROUTING_TOGGLE_KEY);
         else
-            state->numpad_toggle_latched = false;
+            state->routing_toggle_latched = false;
     }
 
     /* Output-switching leader sequence (tap the leader key, then a selector).
@@ -521,14 +545,14 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
         /* Execute the corresponding handler */
         hotkey->action_handler(state, &new_report);
 
-        /* Keypad toggle: latch Num Lock on this interface until it is released,
+        /* Routing toggle: latch its key on this interface until it is released,
            and drop it from the stored state right away, so no combined report
            (e.g. one built for injected keys) carries it to a PC. */
-        if (hotkey->action_handler == (action_handler_t)&numpad_to_a_hotkey_handler
+        if (hotkey->action_handler == (action_handler_t)&key_routing_hotkey_handler
             && itf < MAX_DEVICES) {
-            state->numpad_toggle_latched = true;
-            state->numpad_toggle_itf     = itf;
-            remove_key(&state->local_kbd_states[itf], HID_KEY_NUM_LOCK);
+            state->routing_toggle_latched = true;
+            state->routing_toggle_itf     = itf;
+            remove_key(&state->local_kbd_states[itf], KEY_ROUTING_TOGGLE_KEY);
         }
 
         /* And pass the key to the output PC if configured to do so. */

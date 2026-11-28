@@ -10,6 +10,10 @@ summary like `leader: 42/42 checks passed`, and exits non-zero if any check
 fails. Use `make clean` to remove the binary. A thin `./run.sh` wrapper just
 calls `make`.
 
-`test_numpad.c` covers the pure numeric-keypad split (`src/numpad.c`): which
-keys belong to the keypad and how a report is divided between output A and the
-active output (see `NUMPAD.md`). It runs with the others under `make`.
+`test_key_routing.c` covers the pure key routing split (`src/key_routing.c`):
+the default rules of the repository's `key_routing.conf` (compiled from a
+header that `make` generates with `misc/key_routing/gen_key_routing.py`),
+custom rules, and how a report is divided between the two PCs.
+`test_key_routing_gen.sh` checks the generator itself (valid files, and error
+messages with line numbers). Both run with the others under `make`; the
+generator needs `python3`. See `KEY_ROUTING.md`.

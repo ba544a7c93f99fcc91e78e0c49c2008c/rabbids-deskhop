@@ -122,9 +122,9 @@ This will make sure you won't accidentally leave your current screen. To turn of
 You can lock both computers at once by using ```RIGHT CTRL + L```.
 To make use of this feature, first set up the OS for each output in config (since the shortcuts are different).
 
-### Numeric Keypad Pinned To Output A
+### Key Routing (keys pinned to one PC)
 
-While output B is active, the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. On by default (`NUMPAD_TO_OUTPUT_A`), ```RIGHT CTRL + NUM LOCK``` turns it on or off until the next reboot. See [NUMPAD.md](NUMPAD.md).
+Some keys can always go to the same PC, whatever the active output. The rules live in [`key_routing.conf`](key_routing.conf), read at build time (an unknown key name stops the build with its line number). By default the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. ```RIGHT CTRL + NUM LOCK``` (the `toggle` rule) turns the rules on or off until the next reboot. See [KEY_ROUTING.md](KEY_ROUTING.md).
 
 ### Gaming Mode
 
@@ -247,7 +247,7 @@ _Usage_:
 - ```Right CTRL + Right ALT``` - Toggle slower mouse mode
 - ```Right CTRL + K``` - Lock/Unlock mouse desktop switching
 - ```Right CTRL + L``` - Lock both outputs at once (set output OS before, see shortcuts below)
-- ```Right CTRL + Num Lock``` - Numeric keypad and Right Ctrl always to output A on/off (see [NUMPAD.md](NUMPAD.md))
+- ```Right CTRL + Num Lock``` - Key routing rules on/off (default: keypad and Right Ctrl always to output A; see [KEY_ROUTING.md](KEY_ROUTING.md))
 - ~~```Left Shift```~~ ```Left CTRL + Right Shift + G``` - Toggle gaming mode (lock to screen, act as standard mouse)
 - ```Left CTRL + Right Shift + S``` - Enable screensaver
 - ```Left CTRL + Right Shift + X``` - Disable screensaver

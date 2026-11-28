@@ -17,6 +17,7 @@ set(PICO_BOARD "pico")
 
 ## USB Identity (VID/PID/strings announced by board A and B)
 include(${CMAKE_CURRENT_LIST_DIR}/misc/usb_identity/UsbIdentity.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/misc/key_routing/KeyRouting.cmake)
 
 ## Pico SDK Configuration
 set(PICO_SDK_FETCH_FROM_GIT off)
@@ -69,7 +70,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/inject.c
   ${SRC_DIR}/inject_exec.c
   ${SRC_DIR}/leader.c
-  ${SRC_DIR}/numpad.c
+  ${SRC_DIR}/key_routing.c
   ${SRC_DIR}/setup.c
   ${SRC_DIR}/keyboard.c
   ${SRC_DIR}/mouse.c
