@@ -87,6 +87,9 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
 void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     state->numpad_to_a ^= 1;
 
+    /* Fire once per Num Lock press (see process_keyboard_report). */
+    state->numpad_toggle_latched = true;
+
     /* Turned off while a keypad key or Right Ctrl is held on A: release it there,
        or it sticks. */
     if (!state->numpad_to_a && state->numpad_down_on_a) {

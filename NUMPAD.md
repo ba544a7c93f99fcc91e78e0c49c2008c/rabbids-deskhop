@@ -56,7 +56,9 @@ Le raccourci agit sur la carte où le clavier est branché, puisque c'est elle q
 répartit les touches.
 
 Ctrl droit + Verr Num est capturé par la carte et n'arrive à aucun des deux PC
-(Verr Num n'est pas basculé). Verr Num seul fonctionne normalement.
+(Verr Num n'est pas basculé). Il agit une fois par appui : tant que Verr Num reste
+enfoncé, il est retenu, et une touche du pavé tapée entre-temps passe normalement
+sans rebasculer le réglage. Verr Num seul fonctionne normalement.
 
 Les raccourcis de la carte qui utilisent Ctrl droit (Ctrl droit + K, Ctrl droit +
 L, Ctrl droit + Alt droit) fonctionnent toujours : la carte les reconnaît avant

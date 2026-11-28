@@ -126,6 +126,18 @@ bool key_in_report(uint8_t key, const hid_keyboard_report_t *report) {
     return false;
 }
 
+/* Removes a key from the report, keeping the remaining keys packed */
+static void remove_key(hid_keyboard_report_t *report, uint8_t key) {
+    int n = 0;
+
+    for (int i = 0; i < KEYS_IN_USB_REPORT; i++)
+        if (report->keycode[i] != key)
+            report->keycode[n++] = report->keycode[i];
+
+    while (n < KEYS_IN_USB_REPORT)
+        report->keycode[n++] = 0;
+}
+
 /* Check if the current report matches a specific hotkey passed on */
 bool check_specific_hotkey(hotkey_combo_t keypress, const hid_keyboard_report_t *report) {
     /* We expect all modifiers specified to be detected in the report */
@@ -403,6 +415,17 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
         return;
 
     extract_kbd_data(raw_report, length, itf, iface, &new_report);
+
+    /* Right Ctrl + Num Lock (keypad toggle) fires once per press: until Num Lock
+       is released, it is withheld from every report, so a keypad key pressed
+       meanwhile neither re-fires the toggle (and gets swallowed) nor sends a
+       late Num Lock to a PC. */
+    if (state->numpad_toggle_latched) {
+        if (key_in_report(HID_KEY_NUM_LOCK, &new_report))
+            remove_key(&new_report, HID_KEY_NUM_LOCK);
+        else
+            state->numpad_toggle_latched = false;
+    }
 
     /* Update the keyboard state for this device */
     update_kbd_state(state, &new_report, itf);
