@@ -42,7 +42,7 @@ static uint16_t get_keyboard_report(uint8_t *buffer, uint16_t request_len) {
 
     /* Inactive output should not be able to read the keyboard state */
     if (CURRENT_BOARD_IS_ACTIVE_OUTPUT)
-        combine_kbd_states(&global_state, &report);
+        combine_kbd_states_for_pc(&global_state, &report);
 
     memcpy(buffer, &report, sizeof(report));
     return sizeof(report);
@@ -182,6 +182,10 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
 
             /* Clear local keyboard state so unplugging doesn't leave keys stuck */
             memset(&global_state.local_kbd_states, 0, sizeof(global_state.local_kbd_states));
+
+            /* ... and any leader sequence in progress (its withheld keys too),
+               or the first keys after replugging could be eaten */
+            memset(&global_state.leader, 0, sizeof(global_state.leader));
             break;
 
         case HID_ITF_PROTOCOL_MOUSE:

@@ -37,6 +37,14 @@ void identity_reenumerate_task(device_t *state);
 /* UART handler: reassemble an identity sent by the other board. */
 void handle_identity_sync_msg(uart_packet_t *packet, device_t *state);
 
+/* core0: the device descriptor callback served the current identity. */
+void identity_note_served(void);
+
+/* Fingerprint of the presented identity for the heartbeat, and the check of the
+   other board's one (re-push when they differ). */
+uint16_t identity_fingerprint(device_t *state);
+void identity_check_peer(device_t *state, uint16_t peer_fingerprint);
+
 /* Returns the identity the device descriptors should present, or NULL to use
    the static (compile-time) identity. Never returns a value in config mode. */
 const usb_identity_t *identity_to_present(device_t *state);

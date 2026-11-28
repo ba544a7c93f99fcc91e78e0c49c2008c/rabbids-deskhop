@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "flash.h"
 #include "leader.h"
+#include "key_routing.h"
 #include "packet.h"
 #include "screen.h"
 
@@ -175,7 +176,11 @@ typedef struct {
 
     /* Leader-key output switching (anti-phantom). Pure state machine in leader.c:
        tap(s) of the leader key are withheld from the PC, a selector then switches. */
-    leader_state_t leader;
+    leader_state_t leader[MAX_DEVICES];
+
+    /* Key routing rules (key_routing.conf, key_routing.c, keyboard.c send_key):
+       strict, always applied. */
+    route_state_t route;           // What the split sent to each PC (keyboard board)
 
     /* USB identity cloning (replicate the keyboard's VID/PID/strings on the outputs) */
     usb_identity_t present_identity;        // Identity currently announced to the host

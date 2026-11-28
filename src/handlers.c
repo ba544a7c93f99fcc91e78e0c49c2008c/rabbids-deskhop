@@ -182,8 +182,10 @@ void handle_keyboard_uart_msg(uart_packet_t *packet, device_t *state) {
     /* Update the keyboard state for the remote device  */
     update_remote_kbd_state(state, report);
 
-    /* Create a combined report from all device states */
-    combine_kbd_states(state, &combined_report);
+    /* Combine with this board's own share of its local keyboards: while the
+       keypad is pinned to A, its local keys meant for the other PC must not
+       ride along (see combine_kbd_states_for_pc). */
+    combine_kbd_states_for_pc(state, &combined_report);
 
     /* Queue the combined report */
     queue_kbd_report(&combined_report, state);
@@ -211,8 +213,13 @@ void handle_mouse_abs_uart_msg(uart_packet_t *packet, device_t *state) {
 /* Function handles request to switch output  */
 void handle_output_select_msg(uart_packet_t *packet, device_t *state) {
     state->active_output = packet->data[0];
-    if (state->tud_connected)
-        release_all_keys(state);
+    /* Always: besides queueing a release for this PC (skipped by queue_kbd_report
+       when no PC is connected), it clears the stored key states and the keypad
+       split's record of what each PC holds. */
+    release_all_keys(state);
+#ifdef DH_INJECT
+    inject_note_output_switch();
+#endif
 
     restore_leds(state);
 }
@@ -396,6 +403,9 @@ void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     state->peer_present_flags = packet->data[6];
     state->peer_last_seen     = time_us_64();
 
+    /* Re-push our USB identity if the other board presents a different one */
+    identity_check_peer(state, packet->data16[1]);
+
     /* Compile-time kill-switch: never kick off a cross-device firmware copy */
     if (DISABLE_FW_UPGRADE)
         return;
@@ -430,4 +440,7 @@ void set_active_output(device_t *state, uint8_t new_output) {
     /* If we were holding a key down and drag the mouse to another screen, the key gets stuck.
        Changing outputs = no more keypresses on the previous system. */
     release_all_keys(state);
+#ifdef DH_INJECT
+    inject_note_output_switch(); /* both PCs got released: injector follows */
+#endif
 }

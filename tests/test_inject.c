@@ -270,6 +270,13 @@ static void test_parse_delay(void) {
     inject_parse_line("delay 4294967297", &cmd);
     CHECK(cmd.kind == INJ_ERROR, "delay 4294967297 (overflow) -> INJ_ERROR");
 
+    inject_parse_line("delay 60000", &cmd);
+    CHECK(cmd.kind == INJ_DELAY && cmd.ms == 60000, "delay 60000 (cap) accepted");
+    inject_parse_line("delay 60001", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "delay 60001 (over the cap) -> INJ_ERROR");
+    inject_parse_line("delay 5000000", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "delay 5000000 (typo) -> INJ_ERROR");
+
     inject_parse_line("move 4294934529 0", &cmd);
     CHECK(cmd.kind == INJ_ERROR, "move 4294934529 (overflow) -> INJ_ERROR");
 }
@@ -478,6 +485,31 @@ static void test_parse_scroll_opts(void) {
 
 /* ----- main ------------------------------------------------------------ */
 
+/* A token cut to fit its buffer must not parse into another command. */
+static void test_parse_overlong_tokens(void) {
+    printf("test_parse_overlong_tokens\n");
+    inject_cmd_t cmd;
+
+    inject_parse_line("release_all_now", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "release_all_now (verb cut to release_all) -> INJ_ERROR");
+    inject_parse_line("  release_all|release   release all keys and buttons", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "echoed /help line -> INJ_ERROR");
+    inject_parse_line("move 000000000005 -00000000001", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "move with 12-char numbers -> INJ_ERROR");
+    inject_parse_line("key ctrl+shift+alt+gui+homeX", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "key chord cut to ctrl+shift+alt+gui+home -> INJ_ERROR");
+    inject_parse_line("target remoteXXXXXXXX", &cmd);
+    CHECK(cmd.kind == INJ_ERROR, "target with an overlong word -> INJ_ERROR");
+
+    /* The longest legal tokens still parse. */
+    inject_parse_line("move -32767 32767", &cmd);
+    CHECK(cmd.kind == INJ_MOVE && cmd.x == -32767 && cmd.y == 32767, "move -32767 32767 still ok");
+    inject_parse_line("release_all", &cmd);
+    CHECK(cmd.kind == INJ_RELEASE_ALL, "release_all still ok");
+    inject_parse_line("shortcut ctrl+k ctrl+s", &cmd);
+    CHECK(cmd.kind == INJ_SHORTCUT && cmd.nchords == 2, "shortcut still ok");
+}
+
 int main(void) {
     test_ascii_to_hid();
     test_keyname();
@@ -494,6 +526,7 @@ int main(void) {
     test_parse_scroll();
     test_parse_scroll_opts();
     test_parse_delay();
+    test_parse_overlong_tokens();
     test_parse_target();
     test_parse_misc();
 

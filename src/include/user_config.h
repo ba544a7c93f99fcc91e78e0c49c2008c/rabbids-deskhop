@@ -303,3 +303,17 @@
  * */
 
 #define SWITCH_HOTKEY_ONLY 1
+
+
+/**================================================== *
+ * ===============  Key Routing Rules  ============== *
+ * ================================================== *
+ *
+ * Keys that always go to a given PC, whatever the active output (by default
+ * the numeric keypad and Right Ctrl always reach PC A): key_routing.conf at
+ * the root of the repository, read at build time (see KEY_ROUTING.md). The
+ * routing is strict: always applied, no runtime on/off, and COM injection
+ * refuses keys reserved to the other PC. Another file can
+ * be given with cmake -DDH_KEY_ROUTING=<path>.
+ *
+ * */

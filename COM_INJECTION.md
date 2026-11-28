@@ -14,9 +14,11 @@ modèle mental d'un projet à l'autre.
 - La carte **contrôleur** (p. ex. A) est buildée avec `DH_INJECT` → elle expose
   un port COM en plus du HID. Tu y envoies des commandes.
 - La carte **cible** (p. ex. B) est buildée normalement → **HID uniquement, pas
-  de COM**. Elle n'a besoin d'**aucune** modification : ses handlers
-  `handle_keyboard_uart_msg` / `handle_mouse_abs_uart_msg` injectent déjà tout
-  rapport reçu par UART, indépendamment de la sortie active.
+  de COM**. Ses handlers `handle_keyboard_uart_msg` / `handle_mouse_abs_uart_msg`
+  injectent tout rapport reçu par UART, indépendamment de la sortie active. Elle
+  doit tout de même tourner **ce firmware** (build normal) : un DeskHop d'origine
+  copierait les déplacements relatifs injectés dans sa position de curseur, et
+  n'envoie pas la présence (PC, clavier, souris) du heartbeat.
 
 > ⚠️ **Sécurité.** Injecter des frappes arbitraires dans un PC depuis l'autre
 > carte est une capacité puissante (c'est la surface durcie par le commit
@@ -25,6 +27,10 @@ modèle mental d'un projet à l'autre.
 > carte buildée normalement n'expose aucun port COM et ne parse aucune commande.
 
 ---
+
+> Voir aussi [KEY_ROUTING.md](KEY_ROUTING.md) : le pavé numérique et Ctrl droit peuvent
+> rester réservés au PC A même quand la sortie active est B, pour piloter
+> l'injection pendant qu'on travaille sur B.
 
 ## 1. Build
 
@@ -47,8 +53,13 @@ commande par ligne**. Une séquence = plusieurs lignes exécutées dans l'ordre.
 Chaque ligne reçoit `ok` ou `err`.
 
 ```bash
+stty -F /dev/ttyACM0 raw -echo   # indispensable sous Linux, voir ci-dessous
 printf 'target remote\n type hello\n key enter\n' > /dev/ttyACM0
 ```
+
+> Sous Linux, un `ttyACM` s'ouvre en mode « cooked » avec **écho** : les réponses
+> `ok`/`err` de la carte seraient renvoyées à la carte comme des commandes. Passer
+> le port en `raw -echo` avant le premier envoi.
 
 ## 3. Vocabulaire des commandes (steps)
 
@@ -114,6 +125,7 @@ rien et répondent toujours en local (même file pleine).
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
 | `/version` | `DeskHop-inject <n>` (détection de capacités côté script) |
+| `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |
 
 > **`ok` = mis en file, pas « exécuté ».** Une séquence longue se joue à
 > ~250 rapports/s. Pour savoir quand c'est terminé, *poll* `/status` jusqu'à
@@ -175,6 +187,26 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 - **Layout US** pour `type` (les caractères sans touche US sont ignorés).
   Comme `remote-hid`, un vrai support multi-layout serait une évolution.
 - Les **maintiens** non relâchés restent actifs : terminer par `release_all`.
+  En cas de problème (file bloquée, touche coincée), `/abort` relâche tout tout
+  de suite, sans attendre la file.
+- L'état tenu (`key_down`, `mouse_down`) ne vaut que pour **une** cible :
+  `target` vers l'autre PC relâche d'abord ce qui est tenu sur l'ancienne cible.
+- Un **changement de sortie** (raccourci ou souris au bord) relâche le **clavier**
+  sur les deux PC : l'injecteur oublie alors aussi ses touches tenues
+  (`held_mod`/`held_keys` à 0 dans `/status`). Les boutons souris injectés ne
+  sont pas relâchés par un changement de sortie et restent dans `held_btn` :
+  `release_all` ou `/abort` les relâchent.
+- `delay` est limité à **60 000 ms** par ligne (au-delà : `err`) ; enchaîner
+  plusieurs `delay` pour attendre plus longtemps.
+- Un mot trop long pour son champ (verbe, nombre, accord) rend toute la ligne
+  invalide (`err`) au lieu d'être tronqué en une autre commande.
+- Fermer le port (DTR retombe) oublie la ligne à moitié reçue et coupe `/log`.
+- **Routage strict** ([KEY_ROUTING.md](KEY_ROUTING.md)) : une commande qui
+  presserait une touche ou un modificateur réservé au PC qui n'est pas la cible est
+  refusée en entier, sans rien mettre en file : `err pinned: a key or modifier is reserved to the other PC`.
+- Réponses `ok` sans effet : un 7ᵉ `key_down` au-delà de six touches tenues est
+  ignoré (limite du rapport HID), et `type` saute les caractères sans touche US
+  (tabulation, accents).
 - **Pas d'humanisation** : DeskHop est un injecteur transparent, donc les options
   `remote-hid` de rythme/courbe (`precise`, `humanize`, `speed`, `mode`, `typos`)
   n'ont pas d'équivalent — tout est émis « précis » à cadence fixe (~250 rapports/s).
@@ -196,8 +228,9 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 | Fichier | Rôle |
 |---|---|
 | `src/inject.c` / `src/include/inject.h` | Parser pur + tables ASCII/HID |
-| `src/inject_exec.c` | CDC RX, file de steps, état tenu, émission locale/UART (sous `DH_INJECT`) |
-| `src/usb_descriptors.c`, `src/include/tusb_config.h` | CDC activé via `DH_HAS_CDC` (= `DH_DEBUG` ou `DH_INJECT`) |
+| `src/inject_exec.c` | CDC RX, file de steps, état tenu, `/abort`, émission locale/UART (sous `DH_INJECT`) |
+| `src/handlers.c` | Changement de sortie → `inject_note_output_switch()` |
+| `src/usb_descriptors.c`, `src/include/tusb_config.h` | CDC activé via `DH_HAS_CDC` (= `DH_DEBUG` ou `DH_INJECT`, mutuellement exclusifs) |
 | `src/main.c`, `src/include/tasks.h` | Tâche `inject_task` (core0, sous `DH_INJECT`) |
 | `CMakeLists.txt` | Option `DH_INJECT` |
 | `tests/test_inject.c` | Tests du parser (hôte, `cd tests && make`) |

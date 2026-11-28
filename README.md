@@ -122,6 +122,10 @@ This will make sure you won't accidentally leave your current screen. To turn of
 You can lock both computers at once by using ```RIGHT CTRL + L```.
 To make use of this feature, first set up the OS for each output in config (since the shortcuts are different).
 
+### Key Routing (keys pinned to one PC)
+
+Some keys can always go to the same PC, whatever the active output. The rules live in [`key_routing.conf`](key_routing.conf), read at build time (an unknown key name stops the build with its line number). By default the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. The routing is strict: a pinned key never reaches the other PC (no runtime on/off, and COM injection refuses pinned keys). See [KEY_ROUTING.md](KEY_ROUTING.md).
+
 ### Gaming Mode
 
 If you're gaming, there is a chance your game might not work properly with absolute mouse mode. To address that issue, a **gaming mode** is introduced, toggled by ```LEFT CTRL + RIGHT SHIFT + G```. When in gaming mode, you are locked to the current screen and your mouse behaves like a standard relative mouse. This should also fix various virtual machine issues, currently unsupported operating systems etc.
