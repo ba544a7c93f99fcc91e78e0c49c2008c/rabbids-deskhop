@@ -169,6 +169,7 @@ void heartbeat_output_task(device_t *state) {
         .type = HEARTBEAT_MSG,
         .data16 = {
             [0] = state->_running_fw.version,
+            [1] = identity_fingerprint(state), /* lets the other board re-sync the USB identity */
             [2] = state->active_output,
         },
     };

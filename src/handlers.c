@@ -427,6 +427,9 @@ void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     state->peer_present_flags = packet->data[6];
     state->peer_last_seen     = time_us_64();
 
+    /* Re-push our USB identity if the other board presents a different one */
+    identity_check_peer(state, packet->data16[1]);
+
     /* Compile-time kill-switch: never kick off a cross-device firmware copy */
     if (DISABLE_FW_UPGRADE)
         return;

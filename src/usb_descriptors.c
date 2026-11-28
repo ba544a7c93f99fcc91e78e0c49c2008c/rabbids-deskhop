@@ -57,6 +57,10 @@ static tusb_desc_device_t desc_device_dynamic = DEVICE_DESCRIPTOR(0x1209, 0xc000
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const *tud_descriptor_device_cb(void) {
+    /* Whatever is served now is what the host knows: no re-enumeration needed
+       for this generation of the cloned identity. */
+    identity_note_served();
+
     if (global_state.config_mode_active)
         return (uint8_t const *)&desc_device_config;
 

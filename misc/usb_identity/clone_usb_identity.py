@@ -89,8 +89,12 @@ def board_block(board, dev, keep_serial):
         ("SERIAL", serial),
         ("HELPER", product),
     ]
+    # The comment repeats the raw names: keep it printable ASCII too, or a name
+    # like "Logitech®" breaks the ASCII output file (and a newline the CMake file).
+    raw_names = "".join(c if " " <= c <= "~" else "?"
+                        for c in f"{dev['manufacturer']} {dev['product']}")
     lines = [f"# Board {board}: cloned from {dev['busid']} "
-             f"{dev['vid']}:{dev['pid']} {dev['manufacturer']} {dev['product']}".rstrip()]
+             f"{dev['vid']}:{dev['pid']} {raw_names}".rstrip()]
     for name, value in fields:
         lines.append(f'set(DH_USB_{board}_{name:<12} "{value}" CACHE STRING "")')
     return "\n".join(lines)
