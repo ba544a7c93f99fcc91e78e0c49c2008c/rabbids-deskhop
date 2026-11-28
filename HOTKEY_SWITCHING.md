@@ -25,7 +25,7 @@ Configurable dans `src/include/user_config.h` :
 #define HOTKEY_SELECT_B             HID_KEY_F2
 #define HOTKEY_SWITCH_TOGGLE        HID_KEY_F3
 #define HOTKEY_LEADER_DOUBLE_TAP    1     // 1 = double-tap (standard KVM), 0 = simple tap
-#define HOTKEY_LEADER_TAP_WINDOW_MS 400   // écart max entre les deux taps
+#define HOTKEY_LEADER_TAP_WINDOW_MS 400   // délai max entre l'appui du 1er tap et celui du 2e
 #define HOTKEY_LEADER_TIMEOUT_MS    1500  // fenêtre pour presser le sélecteur
 ```
 
@@ -47,25 +47,38 @@ que le cas « j'ai armé puis rien ».
 
 ## 2. Garantie « zéro octet » et fonctionnement
 
-Machine à états dans `src/keyboard.c` (`handle_output_leader`), évaluée à chaque
-rapport clavier :
+Machine à états pure dans `src/leader.c` (`leader_process`, testée par
+`tests/test_leader.c`), appelée par `handle_output_leader` (`src/keyboard.c`) à
+chaque rapport, **une par clavier** (le rapport d'un autre clavier ne peut ni
+simuler un tap ni terminer une séquence) :
 
 ```
-IDLE ──(tap Scroll Lock seul)──► FIRST_TAP ──(2e tap < 400 ms)──► ARMED
-                                      │                              │
-                                 (timeout / autre touche)      (F1/F2/F3)──► bascule ──► SWALLOW ──(relâche)──► IDLE
-                                      ▼                              │
-                                    IDLE                      (timeout / autre touche) ──► IDLE
+IDLE ──(tap Scroll Lock seul)──► FIRST_TAP ──(2e appui < 400 ms)──► ARMED
+                                      │                                │
+                                 (délai / autre touche)          (F1/F2/F3)──► bascule ──► IDLE
+                                      ▼                                │
+                                    IDLE                     (délai / autre touche) ──► IDLE
 ```
 
-- Les taps du leader sont **retenus** (jamais envoyés) → aucune fuite.
-- **Sélecteur** dans la fenêtre → bascule ; ni le leader ni le sélecteur ne sont
-  transmis ; on avale les touches encore enfoncées jusqu'au relâchement (`SWALLOW`).
-- **Touche divergente** (on tape autre chose) → la séquence est abandonnée
-  **immédiatement**, la touche part normalement (latence nulle). Scroll Lock étant
-  morte, on la **jette** simplement (invisible).
+Le principe : les touches de la séquence sont **retirées des rapports** jusqu'à
+leur relâchement, au lieu d'avaler des rapports entiers.
+
+- Chaque tap du leader qui arme la séquence est **retenu** : retiré de tous les
+  rapports tant qu'il est enfoncé, **même au-delà de la fenêtre**. Scroll Lock
+  n'atteint donc jamais le PC (son état n'y est jamais basculé).
+- **Sélecteur** dans la fenêtre → bascule ; le sélecteur est retenu jusqu'à son
+  relâchement. Une touche tapée juste après (avant d'avoir relâché F1) part
+  normalement vers la **nouvelle** sortie : rien n'est perdu.
+- **Touche divergente** (on tape autre chose, même en tenant encore le leader)
+  → la séquence est abandonnée **immédiatement** et la touche part normalement.
+- Les rapports d'une séquence partent quand même, sans les touches retenues : un
+  relâchement qui arrive dans le même rapport que l'appui du leader atteint donc
+  le PC (pas de touche qui se répète).
 - **Expiration** : évaluée paresseusement au rapport suivant — pas de tâche
   périodique. Si on presse F1 après la fenêtre, il part au PC comme un F1 normal.
+- **Verrou de bascule** (Ctrl droit + K) : le sélecteur est retenu mais rien ne
+  bascule, et la LED ne clignote pas.
+- Débrancher le clavier remet la séquence à zéro.
 
 Les autres hotkeys (gaming, config, firmware…) passent toujours par la table
 `hotkeys[]` classique et ne sont pas concernés.
@@ -119,8 +132,15 @@ Le standard des KVM matériels (Aten…).
 #define SWITCH_HOTKEY_ONLY 1   // 1 = hotkey seul (pas de bord) ; 0 = comportement d'origine
 ```
 
-`do_screen_switch()` (`src/mouse.c`) sort immédiatement si le drapeau est actif.
-Réglage persistant (`config_t.switch_hotkey_only`, flash).
+`do_screen_switch()` (`src/mouse.c`) refuse alors de passer à **l'autre PC**
+par le bord ; passer d'un écran à l'autre **d'un même PC** (`screen_count` > 1)
+fonctionne toujours.
+
+Réglage persistant (`config_t.switch_hotkey_only`, flash), absent de la page de
+configuration web. La configuration est enregistrée en flash dès qu'une identité
+USB est capturée : changer `SWITCH_HOTKEY_ONLY` puis reflasher **ne suffit pas**,
+la valeur déjà en flash l'emporte. Effacer la configuration (Maj droit + F12 + D)
+après le flash pour appliquer la nouvelle valeur.
 
 ---
 
@@ -129,9 +149,6 @@ Réglage persistant (`config_t.switch_hotkey_only`, flash).
 - **Expiration paresseuse** : un leader armé puis laissé tel quel reste armé
   jusqu'au prochain appui (où l'expiration est vérifiée). Sans conséquence : le
   prochain sélecteur hors fenêtre part simplement au PC.
-- **Deux claviers simultanés** : l'état clavier est combiné
-  (`combine_kbd_states`) ; une touche retenue sur un clavier pourrait partir via un
-  rapport de l'autre. Cas limite (la plupart des montages ont un seul clavier).
 
 ---
 
@@ -139,11 +156,14 @@ Réglage persistant (`config_t.switch_hotkey_only`, flash).
 
 | Fichier | Rôle |
 |---|---|
-| `src/keyboard.c` | Machine à états `handle_output_leader`, intégration dans `process_keyboard_report` |
-| `src/include/structs.h` | État du leader dans `device_t` |
+| `src/leader.c`, `src/include/leader.h` | Machine à états pure `leader_process` (touches retenues jusqu'au relâchement) |
+| `tests/test_leader.c` | Tests de la machine à états (hôte, `cd tests && make`) |
+| `src/keyboard.c` | `handle_output_leader`, intégration dans `process_keyboard_report` (avant le stockage de l'état) |
+| `src/include/structs.h` | État du leader dans `device_t`, un par clavier |
+| `src/usb.c` | Remise à zéro de la séquence au débranchement |
 | `src/include/user_config.h` | `HOTKEY_LEADER_*`, `HOTKEY_SELECT_A/B`, `SWITCH_HOTKEY_ONLY` |
 | `src/handlers.c` | `select_output_a/b_hotkey_handler` |
-| `src/mouse.c` | `do_screen_switch()` : sortie anticipée si hotkey‑only |
+| `src/mouse.c` | `do_screen_switch()` : pas de passage à l'autre PC si hotkey‑only |
 | `src/defaults.c` | Valeur par défaut de `switch_hotkey_only` |
 
 > Note : la version de config passe à 9 (commune avec la réplication d'identité

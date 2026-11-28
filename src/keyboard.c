@@ -176,24 +176,38 @@ static const leader_cfg_t leader_cfg = {
     .timeout_ms    = HOTKEY_LEADER_TIMEOUT_MS,
 };
 
-/* Run the (pure) leader state machine for one report and apply its decision.
-   Returns true if the report was consumed and must NOT be forwarded to the PC. */
-static bool handle_output_leader(device_t *state, hid_keyboard_report_t *report) {
+/* Run the (pure) leader state machine for one keyboard's report and apply its
+   decision. Strips the sequence keys from `report` (in place); returns true if
+   the report belongs to a sequence (hotkeys must not see it). */
+static bool handle_output_leader(device_t *state, hid_keyboard_report_t *report, uint8_t itf) {
+    if (itf >= MAX_DEVICES)
+        return false;
+
     leader_report_t lr = {.modifier = report->modifier};
     for (int i = 0; i < LEADER_KEYS && i < KEYS_IN_USB_REPORT; i++)
         lr.keycode[i] = report->keycode[i];
 
-    switch (leader_process(&state->leader, &leader_cfg, &lr, time_us_64())) {
+    leader_result_t result = leader_process(&state->leader[itf], &leader_cfg, &lr, time_us_64());
+
+    for (int i = 0; i < LEADER_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        report->keycode[i] = lr.keycode[i];
+
+    bool is_switch = result == LEADER_SWITCH_A || result == LEADER_SWITCH_B
+                  || result == LEADER_SWITCH_TOGGLE;
+
+    /* Locked: the selector is still withheld, but nothing switches, so no
+       blink that would claim otherwise. */
+    if (is_switch && !state->switch_lock)
+        blink_led(state);
+
+    switch (result) {
         case LEADER_SWITCH_A:
-            blink_led(state);
             select_output_a_hotkey_handler(state, report);
             return true;
         case LEADER_SWITCH_B:
-            blink_led(state);
             select_output_b_hotkey_handler(state, report);
             return true;
         case LEADER_SWITCH_TOGGLE:
-            blink_led(state);
             output_toggle_hotkey_handler(state, report);
             return true;
         case LEADER_CONSUME:
@@ -478,13 +492,22 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
             state->numpad_toggle_latched = false;
     }
 
+    /* Output-switching leader sequence (tap the leader key, then a selector).
+       It strips the leader and selector from the report until they are
+       released, so they never reach a PC (no phantom key), while every other
+       key and every release still does. Runs before the state is stored, so
+       nothing combined later (GET_REPORT, the other board) sees them either. A
+       switch releases everything first, then the stripped report goes to the
+       new output (keys typed right after the selector are not lost). */
+    bool in_sequence = handle_output_leader(state, &new_report, itf);
+
     /* Update the keyboard state for this device */
     update_kbd_state(state, &new_report, itf);
 
-    /* Output-switching leader sequence (tap the leader key, then a selector).
-       When it consumes the report, nothing is forwarded -> no phantom key. */
-    if (handle_output_leader(state, &new_report))
+    if (in_sequence) {
+        send_key(&new_report, state);
         return;
+    }
 
     /* Check if any (non-switching) hotkey was pressed */
     hotkey = check_all_hotkeys(&new_report, state);

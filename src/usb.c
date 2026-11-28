@@ -182,6 +182,10 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
 
             /* Clear local keyboard state so unplugging doesn't leave keys stuck */
             memset(&global_state.local_kbd_states, 0, sizeof(global_state.local_kbd_states));
+
+            /* ... and any leader sequence in progress (its withheld keys too),
+               or the first keys after replugging could be eaten */
+            memset(&global_state.leader, 0, sizeof(global_state.leader));
             break;
 
         case HID_ITF_PROTOCOL_MOUSE:
