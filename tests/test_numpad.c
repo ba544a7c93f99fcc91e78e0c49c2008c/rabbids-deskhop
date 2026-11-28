@@ -172,19 +172,28 @@ static void test_in_place_aliasing(void) {
 /* Feeds a sequence of reports through numpad_route, as send_key does while B
    is active, and records what reaches A. */
 typedef struct {
-    bool down_on_a;
+    numpad_route_t route;
+    bool down_on_a;           /* mirror of route.down_on_a, for the checks */
     int sent_to_a;            /* reports sent to A so far */
+    int sent_to_b;            /* reports sent to B so far */
     numpad_report_t last_a;   /* last report A received */
     numpad_report_t last_b;   /* last report B received */
 } route_sim_t;
 
 static void step(route_sim_t *sim, numpad_report_t in) {
     numpad_report_t pinned, rest;
-    if (numpad_route(&in, &sim->down_on_a, &pinned, &rest)) {
+    bool send_a, send_b;
+    sim->route.down_on_a = sim->down_on_a; /* lets a test simulate a reset */
+    numpad_route(&in, &sim->route, &pinned, &rest, &send_a, &send_b);
+    sim->down_on_a = sim->route.down_on_a;
+    if (send_a) {
         sim->sent_to_a++;
         sim->last_a = pinned;
     }
-    sim->last_b = rest;
+    if (send_b) {
+        sim->sent_to_b++;
+        sim->last_b = rest;
+    }
 }
 
 static void test_route_press_release(void) {
@@ -261,6 +270,29 @@ static void test_route_reset_after_switch(void) {
     CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &kp7), "a still-held key is pressed again on A");
 }
 
+static void test_route_b_only_on_change(void) {
+    printf("route: B only gets changes\n");
+    route_sim_t sim = {0};
+    numpad_report_t empty = rpt(0, 0, 0, 0), shift = rpt(MOD_LSHIFT, 0, 0, 0);
+
+    step(&sim, empty);
+    CHECK(sim.sent_to_b == 1 && same(&sim.last_b, &empty), "first report always reaches B");
+    step(&sim, rpt(0, KP_1, 0, 0));
+    step(&sim, empty);
+    step(&sim, rpt(MOD_RCTRL, KP_7, 0, 0));
+    step(&sim, empty);
+    CHECK(sim.sent_to_b == 1, "keypad / Right Ctrl events never overwrite B's state");
+    step(&sim, shift);
+    CHECK(sim.sent_to_b == 2 && same(&sim.last_b, &shift), "a change for B still goes out");
+    step(&sim, rpt(MOD_LSHIFT, KP_1, 0, 0));
+    CHECK(sim.sent_to_b == 2, "keypad while Shift held: B not re-sent");
+
+    numpad_route_reset(&sim.route);
+    sim.down_on_a = false;
+    step(&sim, shift);
+    CHECK(sim.sent_to_b == 3, "after a reset (output switch) B gets the state again");
+}
+
 int main(void) {
     test_keypad_membership();
     test_plain_typing_untouched();
@@ -274,6 +306,7 @@ int main(void) {
     test_route_modifier_held_after_keypad();
     test_route_mixed_keys();
     test_route_reset_after_switch();
+    test_route_b_only_on_change();
 
     printf("\nnumpad: %d/%d checks passed\n", g_checks - g_failures, g_checks);
     if (g_failures) {

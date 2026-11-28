@@ -82,26 +82,24 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     send_value(state->switch_lock, SWITCH_LOCK_MSG);
 }
 
-/* This key combo turns the numeric keypad (+ Right Ctrl) pinned to output A on or off. Local to
-   the board the keyboard is plugged into (that's where reports are split). */
+/* This key combo turns the numeric keypad (+ Right Ctrl) pinned to output A on
+   or off, on both boards: the receiving board needs the same setting to keep
+   only its own share of its local keyboards (see combine_kbd_states_for_pc). */
 void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
-    state->numpad_to_a ^= 1;
-
-    /* Fire once per Num Lock press (see process_keyboard_report). */
-    state->numpad_toggle_latched = true;
-
     /* Turned off while a keypad key or Right Ctrl is held on A: release it there,
        or it sticks. */
-    if (!state->numpad_to_a && state->numpad_down_on_a) {
+    if (state->numpad_to_a && state->numpad_route.down_on_a) {
         hid_keyboard_report_t empty_report = {0};
 
         if (BOARD_ROLE == OUTPUT_A)
             queue_kbd_report(&empty_report, state);
         else
             queue_packet((uint8_t *)&empty_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
-
-        state->numpad_down_on_a = false;
     }
+
+    state->numpad_to_a ^= 1;
+    numpad_route_reset(&state->numpad_route);
+    send_value(state->numpad_to_a, NUMPAD_TO_A_MSG);
 }
 
 /* This key combo toggles gaming mode */
@@ -204,8 +202,10 @@ void handle_keyboard_uart_msg(uart_packet_t *packet, device_t *state) {
     /* Update the keyboard state for the remote device  */
     update_remote_kbd_state(state, report);
 
-    /* Create a combined report from all device states */
-    combine_kbd_states(state, &combined_report);
+    /* Combine with this board's own share of its local keyboards: while the
+       keypad is pinned to A, its local keys meant for the other PC must not
+       ride along (see combine_kbd_states_for_pc). */
+    combine_kbd_states_for_pc(state, &combined_report);
 
     /* Queue the combined report */
     queue_kbd_report(&combined_report, state);
@@ -268,6 +268,12 @@ void handle_set_report_msg(uart_packet_t *packet, device_t *state) {
 }
 
 /* Process request to block mouse from switching, update internal state */
+/* The other board toggled the numeric keypad pinned to output A */
+void handle_numpad_to_a_msg(uart_packet_t *packet, device_t *state) {
+    state->numpad_to_a = packet->data[0] ? true : false;
+    numpad_route_reset(&state->numpad_route);
+}
+
 void handle_switch_lock_msg(uart_packet_t *packet, device_t *state) {
     state->switch_lock = packet->data[0];
 }

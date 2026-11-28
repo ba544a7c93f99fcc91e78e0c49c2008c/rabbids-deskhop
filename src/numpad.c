@@ -52,13 +52,20 @@ void numpad_split(const numpad_report_t *in, numpad_report_t *pinned, numpad_rep
     *rest   = r;
 }
 
-bool numpad_route(const numpad_report_t *in, bool *down_on_a, numpad_report_t *pinned,
-                  numpad_report_t *rest) {
+void numpad_route_reset(numpad_route_t *route) {
+    memset(route, 0, sizeof(*route));
+}
+
+void numpad_route(const numpad_report_t *in, numpad_route_t *route, numpad_report_t *pinned,
+                  numpad_report_t *rest, bool *send_a, bool *send_b) {
     numpad_split(in, pinned, rest);
 
     bool pinned_down = pinned->keycode[0] != 0 || pinned->modifier != 0;
-    bool send_to_a   = pinned_down || *down_on_a;
+    *send_a          = pinned_down || route->down_on_a;
+    route->down_on_a = pinned_down;
 
-    *down_on_a = pinned_down;
-    return send_to_a;
+    /* numpad_split packs keys in a stable order, so a byte compare is exact. */
+    *send_b = !route->rest_sent || memcmp(rest, &route->last_rest, sizeof(*rest)) != 0;
+    route->rest_sent = true;
+    route->last_rest = *rest;
 }

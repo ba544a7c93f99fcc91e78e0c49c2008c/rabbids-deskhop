@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "flash.h"
 #include "leader.h"
+#include "numpad.h"
 #include "packet.h"
 #include "screen.h"
 
@@ -179,9 +180,10 @@ typedef struct {
 
     /* Numeric keypad pinned to output A (numpad.c, keyboard.c send_key). Runtime
        only: starts from NUMPAD_TO_OUTPUT_A, toggled by the hotkey, not persisted. */
-    bool numpad_to_a;      // While B is active, keypad keys still go to A
-    bool numpad_down_on_a; // A holds a pinned key (keypad, Right Ctrl): next pinned report must reach it
-    bool numpad_toggle_latched; // Toggle hotkey fired: Num Lock withheld until released
+    bool numpad_to_a;             // While B is active, keypad keys + Right Ctrl still go to A (synced to the other board)
+    numpad_route_t numpad_route;  // What the split sent to each PC (keyboard board)
+    bool numpad_toggle_latched;   // Toggle hotkey fired: Num Lock withheld until released...
+    uint8_t numpad_toggle_itf;    // ... on this keyboard interface
 
     /* USB identity cloning (replicate the keyboard's VID/PID/strings on the outputs) */
     usb_identity_t present_identity;        // Identity currently announced to the host

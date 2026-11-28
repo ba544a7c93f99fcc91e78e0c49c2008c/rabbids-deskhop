@@ -42,7 +42,7 @@ static uint16_t get_keyboard_report(uint8_t *buffer, uint16_t request_len) {
 
     /* Inactive output should not be able to read the keyboard state */
     if (CURRENT_BOARD_IS_ACTIVE_OUTPUT)
-        combine_kbd_states(&global_state, &report);
+        combine_kbd_states_for_pc(&global_state, &report);
 
     memcpy(buffer, &report, sizeof(report));
     return sizeof(report);

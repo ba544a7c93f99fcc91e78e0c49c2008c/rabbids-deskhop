@@ -44,10 +44,23 @@ bool numpad_is_key(uint8_t key);
  * Keys keep their relative order; unused slots are zero. `in` may alias an output. */
 void numpad_split(const numpad_report_t *in, numpad_report_t *pinned, numpad_report_t *rest);
 
-/* One routing step while output B is active: splits `in` (see numpad_split) and
- * returns true when `pinned` must be sent to A, i.e. a keypad key or Right
- * Ctrl is held, or was held on A until now (one last report releases it there). `down_on_a`
- * tracks that across reports; reset it to false whenever A gets a release
- * from elsewhere (output switch). Typing on B alone never sends anything to A. */
-bool numpad_route(const numpad_report_t *in, bool *down_on_a, numpad_report_t *pinned,
-                  numpad_report_t *rest);
+/* What has been sent to each PC so far while output B is active. Zero it
+ * (numpad_route_reset) whenever both PCs get a release from elsewhere (output
+ * switch) or the setting changes. */
+typedef struct {
+    bool            down_on_a; /* A holds a pinned key: its release must reach A */
+    bool            rest_sent; /* last_rest is what B currently holds from us */
+    numpad_report_t last_rest;
+} numpad_route_t;
+
+void numpad_route_reset(numpad_route_t *route);
+
+/* One routing step while output B is active: splits `in` (see numpad_split).
+ *  - *send_a: `pinned` must go to A, i.e. a keypad key or Right Ctrl is held,
+ *    or was held on A until now (one last report releases it there). Typing on
+ *    B alone never sends anything to A.
+ *  - *send_b: `rest` must go to B, i.e. it differs from what B got last. A
+ *    keypad-only event then doesn't overwrite B's state (which COM injection
+ *    from A shares: an injected key_down would otherwise be released early). */
+void numpad_route(const numpad_report_t *in, numpad_route_t *route, numpad_report_t *pinned,
+                  numpad_report_t *rest, bool *send_a, bool *send_b);
