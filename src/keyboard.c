@@ -41,6 +41,7 @@ hotkey_combo_t hotkeys[] = {
      .acknowledge    = true,
      .action_handler = &screenlock_hotkey_handler},
 
+
     /* Toggle gaming mode */
     {.modifier       = KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTSHIFT,
      .keys           = {HID_KEY_G},
@@ -157,24 +158,38 @@ static const leader_cfg_t leader_cfg = {
     .timeout_ms    = HOTKEY_LEADER_TIMEOUT_MS,
 };
 
-/* Run the (pure) leader state machine for one report and apply its decision.
-   Returns true if the report was consumed and must NOT be forwarded to the PC. */
-static bool handle_output_leader(device_t *state, hid_keyboard_report_t *report) {
+/* Run the (pure) leader state machine for one keyboard's report and apply its
+   decision. Strips the sequence keys from `report` (in place); returns true if
+   the report belongs to a sequence (hotkeys must not see it). */
+static bool handle_output_leader(device_t *state, hid_keyboard_report_t *report, uint8_t itf) {
+    if (itf >= MAX_DEVICES)
+        return false;
+
     leader_report_t lr = {.modifier = report->modifier};
     for (int i = 0; i < LEADER_KEYS && i < KEYS_IN_USB_REPORT; i++)
         lr.keycode[i] = report->keycode[i];
 
-    switch (leader_process(&state->leader, &leader_cfg, &lr, time_us_64())) {
+    leader_result_t result = leader_process(&state->leader[itf], &leader_cfg, &lr, time_us_64());
+
+    for (int i = 0; i < LEADER_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        report->keycode[i] = lr.keycode[i];
+
+    bool is_switch = result == LEADER_SWITCH_A || result == LEADER_SWITCH_B
+                  || result == LEADER_SWITCH_TOGGLE;
+
+    /* Locked: the selector is still withheld, but nothing switches, so no
+       blink that would claim otherwise. */
+    if (is_switch && !state->switch_lock)
+        blink_led(state);
+
+    switch (result) {
         case LEADER_SWITCH_A:
-            blink_led(state);
             select_output_a_hotkey_handler(state, report);
             return true;
         case LEADER_SWITCH_B:
-            blink_led(state);
             select_output_b_hotkey_handler(state, report);
             return true;
         case LEADER_SWITCH_TOGGLE:
-            blink_led(state);
             output_toggle_hotkey_handler(state, report);
             return true;
         case LEADER_CONSUME:
@@ -226,14 +241,18 @@ static void add_keys(hid_keyboard_report_t *dest, const hid_keyboard_report_t *s
 void release_all_keys(device_t *state) {
     memset(state->local_kbd_states, 0, sizeof(state->local_kbd_states));
     memset(&state->remote_kbd_state, 0, sizeof(hid_keyboard_report_t));
+
+    /* Both boards release everything on an output switch, so neither PC holds
+       anything the keypad split sent it. */
+    route_state_reset(&state->route);
     
     static hid_keyboard_report_t empty_report = {0};
     queue_kbd_report(&empty_report, state);
 }
 
 
-/* Combine all keyboard states into a single report */
-void combine_kbd_states(device_t *state, hid_keyboard_report_t *combined_report) {
+/* Combine the keyboards plugged into this board */
+static void combine_local_kbd_states(device_t *state, hid_keyboard_report_t *combined_report) {
     memset(combined_report, 0, sizeof(hid_keyboard_report_t));
 
     /* Combine all local keyboards up to max_kbd_idx */
@@ -241,10 +260,17 @@ void combine_kbd_states(device_t *state, hid_keyboard_report_t *combined_report)
         combined_report->modifier |= state->local_kbd_states[i].modifier;
         add_keys(combined_report, &state->local_kbd_states[i]);
     }
-    
-    /* Add remote keyboard */
+}
+
+static void add_remote_kbd_state(device_t *state, hid_keyboard_report_t *combined_report) {
     combined_report->modifier |= state->remote_kbd_state.modifier;
     add_keys(combined_report, &state->remote_kbd_state);
+}
+
+/* Combine all keyboard states into a single report */
+void combine_kbd_states(device_t *state, hid_keyboard_report_t *combined_report) {
+    combine_local_kbd_states(state, combined_report);
+    add_remote_kbd_state(state, combined_report);
 }
 
 /* ==================================================== *
@@ -294,20 +320,101 @@ void queue_kbd_report(hid_keyboard_report_t *report, device_t *state) {
     queue_try_add(&state->kbd_queue, report);
 }
 
-/* If keys need to go locally, queue packet to kbd queue, else send them through UART */
-void send_key(hid_keyboard_report_t *report, device_t *state) {
-    /* Create a combined report from all device states */
-    hid_keyboard_report_t combined_report;
-    combine_kbd_states(state, &combined_report);
-
-    if (CURRENT_BOARD_IS_ACTIVE_OUTPUT) {
-        /* Queue the combined report */
-        queue_kbd_report(&combined_report, state);
+/* Deliver a keyboard report to one output: queued locally if that output is
+   this board's PC, else sent to the other board through UART. */
+static void route_kbd_report(hid_keyboard_report_t *report, uint8_t output, device_t *state) {
+    if (output == BOARD_ROLE) {
+        queue_kbd_report(report, state);
         state->last_activity[BOARD_ROLE] = time_us_64();
     } else {
-        /* Send the combined report to ensure all keys are included */
-        queue_packet((uint8_t *)&combined_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+        queue_packet((uint8_t *)report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
     }
+}
+
+static void to_route_report(const hid_keyboard_report_t *src, route_report_t *dst) {
+    dst->modifier = src->modifier;
+    for (int i = 0; i < ROUTE_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        dst->keycode[i] = src->keycode[i];
+}
+
+/* Field by field: route_report_t has no `reserved` byte, so never memcpy. */
+static void from_route_report(const route_report_t *src, hid_keyboard_report_t *dst) {
+    memset(dst, 0, sizeof(*dst));
+    dst->modifier = src->modifier;
+    for (int i = 0; i < ROUTE_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        dst->keycode[i] = src->keycode[i];
+}
+
+/* The rules of key_routing.conf, generated at build time (key_routing_config.h). */
+static const route_rules_t key_rules = {
+    .keys = {KEY_ROUTING_KEYS_A, KEY_ROUTING_KEYS_B},
+    .mods = {KEY_ROUTING_MODS_A, KEY_ROUTING_MODS_B},
+};
+
+/* The output that isn't active: where the keys pinned to it must still go. */
+static uint8_t away_output(device_t *state) {
+    return state->active_output == OUTPUT_A ? OUTPUT_B : OUTPUT_A;
+}
+
+const route_rules_t *key_routing_rules(void) {
+    return &key_rules;
+}
+
+/* What this board's PC must hold: its share of the local keyboards plus what
+   the other board sent. Always split, whichever output is active: without the
+   share, a board receiving a report would leak its own local keys to its PC
+   (Right Ctrl + keypad 1 held on B's keyboard would ride along with text
+   injected into B, a letter held on A's keyboard would stick on PC A). */
+void combine_kbd_states_for_pc(device_t *state, hid_keyboard_report_t *combined_report) {
+    hid_keyboard_report_t local;
+    route_report_t in, share;
+
+    combine_local_kbd_states(state, &local);
+    to_route_report(&local, &in);
+    route_local_share(&in, &key_rules, state->active_output, BOARD_ROLE, &share);
+    from_route_report(&share, combined_report);
+    add_remote_kbd_state(state, combined_report);
+}
+
+/* Send one PC its share of the local keyboards: over UART as is (the other
+   board adds its own share), or to our own PC merged with the remote state. */
+static void deliver_share(const route_report_t *share, uint8_t output, device_t *state) {
+    hid_keyboard_report_t report;
+    from_route_report(share, &report);
+
+    if (output == BOARD_ROLE)
+        add_remote_kbd_state(state, &report);
+
+    route_kbd_report(&report, output, state);
+}
+
+/* Split keyboard: pinned keys go to the inactive PC, everything else to the
+   active one. Each PC gets a report only when its part changed: typing on the
+   active PC doesn't spam the other one, and a pinned-key event doesn't
+   overwrite the active PC's state (shared with COM injection). */
+static void send_key_split(device_t *state) {
+    route_report_t in, to_away, rest;
+    hid_keyboard_report_t local;
+    bool send_away, send_rest;
+    uint8_t away = away_output(state);
+
+    combine_local_kbd_states(state, &local);
+    to_route_report(&local, &in);
+    route_step(&in, &key_rules, away, &state->route, &to_away, &rest, &send_away, &send_rest);
+
+    if (send_rest)
+        deliver_share(&rest, state->active_output, state);
+    if (send_away)
+        deliver_share(&to_away, away, state);
+}
+
+/* If keys need to go locally, queue packet to kbd queue, else send them through UART */
+void send_key(hid_keyboard_report_t *report, device_t *state) {
+    /* Keys pinned to the inactive PC go there, the rest to the active one (see
+       KEY_ROUTING.md). Always split: only this board's own keyboards are sent,
+       never the remote state (keys the other board or COM injection put
+       there), so nothing aimed at one PC is echoed to the other. */
+    send_key_split(state);
 }
 
 /* Decide if consumer control reports go local or to the other board */
@@ -348,13 +455,22 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
     extract_kbd_data(raw_report, length, itf, iface, &new_report);
 
+    /* Output-switching leader sequence (tap the leader key, then a selector).
+       It strips the leader and selector from the report until they are
+       released, so they never reach a PC (no phantom key), while every other
+       key and every release still does. Runs before the state is stored, so
+       nothing combined later (GET_REPORT, the other board) sees them either. A
+       switch releases everything first, then the stripped report goes to the
+       new output (keys typed right after the selector are not lost). */
+    bool in_sequence = handle_output_leader(state, &new_report, itf);
+
     /* Update the keyboard state for this device */
     update_kbd_state(state, &new_report, itf);
 
-    /* Output-switching leader sequence (tap the leader key, then a selector).
-       When it consumes the report, nothing is forwarded -> no phantom key. */
-    if (handle_output_leader(state, &new_report))
+    if (in_sequence) {
+        send_key(&new_report, state);
         return;
+    }
 
     /* Check if any (non-switching) hotkey was pressed */
     hotkey = check_all_hotkeys(&new_report, state);

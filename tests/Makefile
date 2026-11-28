@@ -1,18 +1,42 @@
-# Host-compiled unit tests for the pure leader-key module.
+# Host-compiled unit tests for the pure, hardware-independent modules.
 # Requires only plain gcc (no ARM toolchain, no pico-sdk).
 
 CC      ?= gcc
 CFLAGS  ?= -std=c11 -I../src/include -Wall -Wextra -O2
-SRC      = ../src/leader.c test_leader.c
-BIN      = test_leader
+
+LEADER_SRC = ../src/leader.c test_leader.c
+LEADER_BIN = test_leader
+
+INJECT_SRC = ../src/inject.c test_inject.c
+INJECT_BIN = test_inject
+
+ROUTING_SRC = ../src/key_routing.c test_key_routing.c
+ROUTING_BIN = test_key_routing
+ROUTING_HDR = generated/key_routing_config.h
+ROUTING_GEN = ../misc/key_routing/gen_key_routing.py
 
 .PHONY: test clean
 
-test: $(BIN)
-	./$(BIN)
+test: $(LEADER_BIN) $(INJECT_BIN) $(ROUTING_BIN)
+	./$(LEADER_BIN)
+	./$(INJECT_BIN)
+	./$(ROUTING_BIN)
+	./test_key_routing_gen.sh
 
-$(BIN): $(SRC) ../src/include/leader.h
-	$(CC) $(CFLAGS) -o $(BIN) $(SRC)
+$(LEADER_BIN): $(LEADER_SRC) ../src/include/leader.h
+	$(CC) $(CFLAGS) -o $(LEADER_BIN) $(LEADER_SRC)
+
+$(INJECT_BIN): $(INJECT_SRC) ../src/include/inject.h
+	$(CC) $(CFLAGS) -o $(INJECT_BIN) $(INJECT_SRC)
+
+# The routing tests use the repository's key_routing.conf, like the firmware.
+$(ROUTING_HDR): ../key_routing.conf $(ROUTING_GEN)
+	mkdir -p generated
+	python3 -B $(ROUTING_GEN) ../key_routing.conf $(ROUTING_HDR)
+
+$(ROUTING_BIN): $(ROUTING_SRC) ../src/include/key_routing.h $(ROUTING_HDR)
+	$(CC) $(CFLAGS) -Igenerated -o $(ROUTING_BIN) $(ROUTING_SRC)
 
 clean:
-	rm -f $(BIN)
+	rm -f $(LEADER_BIN) $(INJECT_BIN) $(ROUTING_BIN)
+	rm -rf generated

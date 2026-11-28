@@ -8,6 +8,7 @@ set(VERSION_MINOR 80)
 ## Release Type Selection
 option(DH_DEBUG "Build a debug version" OFF)
 option(DH_DEBUG_CDC_FLASH "Enable CDC command to trigger bootloader mode" OFF)
+option(DH_INJECT "Expose a CDC (COM) port for keyboard/mouse injection into the other PC" OFF)
 
 ## Hardware Configuration
 set(DP_PIN_DEFAULT 14 CACHE STRING "Default USB D+ Pin Number")
@@ -16,6 +17,7 @@ set(PICO_BOARD "pico")
 
 ## USB Identity (VID/PID/strings announced by board A and B)
 include(${CMAKE_CURRENT_LIST_DIR}/misc/usb_identity/UsbIdentity.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/misc/key_routing/KeyRouting.cmake)
 
 ## Pico SDK Configuration
 set(PICO_SDK_FETCH_FROM_GIT off)
@@ -65,7 +67,10 @@ set(COMMON_SOURCES
   ${SRC_DIR}/utils.c
   ${SRC_DIR}/handlers.c
   ${SRC_DIR}/identity.c
+  ${SRC_DIR}/inject.c
+  ${SRC_DIR}/inject_exec.c
   ${SRC_DIR}/leader.c
+  ${SRC_DIR}/key_routing.c
   ${SRC_DIR}/setup.c
   ${SRC_DIR}/keyboard.c
   ${SRC_DIR}/mouse.c
@@ -83,6 +88,7 @@ set(COMMON_SOURCES
 set(COMMON_INCLUDES
   ${SRC_DIR}/include
   ${DH_USB_IDENTITY_DIR}
+  ${DH_KEY_ROUTING_DIR}
   ${PICO_PIO_USB_DIR}/src
 )
 
@@ -130,6 +136,10 @@ endif()
 
 if (DH_DEBUG_CDC_FLASH)
   add_definitions(-DDH_DEBUG_CDC_FLASH)
+endif()
+
+if (DH_INJECT)
+  add_definitions(-DDH_INJECT)
 endif()
   
 target_include_directories(${binary} PUBLIC ${COMMON_INCLUDES})

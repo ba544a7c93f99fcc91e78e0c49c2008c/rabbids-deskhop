@@ -24,16 +24,18 @@ enum {
     LEADER_IDLE = 0,  /* not in a sequence */
     LEADER_FIRST_TAP, /* first leader tap seen, waiting for the second */
     LEADER_ARMED,     /* leader confirmed, waiting for a selector */
-    LEADER_SWALLOW,   /* selector fired, swallow held keys until released */
 };
 
-/* What the caller should do with the current report. */
+/* What the caller should do. In every case the report has been stripped of the
+ * keys the sequence withholds (leader taps, the selector) until each of them is
+ * released, and the caller forwards that stripped report: it never carries a
+ * sequence key, but every other key and every release still gets through. */
 typedef enum {
-    LEADER_PASS = 0,     /* not consumed: process/forward the report normally */
-    LEADER_CONSUME,      /* consumed: withhold the report (do not forward) */
-    LEADER_SWITCH_A,     /* select output A (also consumes the report) */
-    LEADER_SWITCH_B,     /* select output B (also consumes the report) */
-    LEADER_SWITCH_TOGGLE,/* toggle output   (also consumes the report) */
+    LEADER_PASS = 0,     /* normal report: process it (hotkeys, forwarding) */
+    LEADER_CONSUME,      /* part of a sequence: forward it, skip the hotkeys */
+    LEADER_SWITCH_A,     /* select output A, then forward the report */
+    LEADER_SWITCH_B,     /* select output B, then forward the report */
+    LEADER_SWITCH_TOGGLE,/* toggle output, then forward the report */
 } leader_result_t;
 
 /* Minimal view of a keyboard report, decoupled from the TinyUSB type. */
@@ -42,11 +44,14 @@ typedef struct {
     uint8_t keycode[LEADER_KEYS];
 } leader_report_t;
 
-/* Persistent state of the sequence (store one per keyboard pipeline). */
+/* Persistent state of the sequence: one per keyboard (device), since each
+ * keyboard sends its own reports (another keyboard's report must not fake a
+ * tap or a release). Zero-initialized = idle. */
 typedef struct {
-    uint8_t  state;     /* one of LEADER_* */
-    uint64_t time_us;   /* timestamp of the last transition */
-    bool     prev_down; /* was the leader key held in the previous report */
+    uint8_t  state;                 /* one of LEADER_* */
+    uint64_t time_us;               /* timestamp of the last transition */
+    bool     prev_down;             /* was the leader key held in the previous report */
+    uint8_t  withheld[LEADER_KEYS]; /* keys stripped from reports until released */
 } leader_state_t;
 
 /* Configuration, injected so tests can pick keys/timeouts freely. */
@@ -56,11 +61,12 @@ typedef struct {
     uint8_t  select_b;
     uint8_t  toggle;
     bool     double_tap;
-    uint32_t tap_window_ms; /* max gap between the two taps (double-tap mode) */
+    uint32_t tap_window_ms; /* max time from 1st press to 2nd press (double-tap mode) */
     uint32_t timeout_ms;    /* how long the armed leader waits for a selector */
 } leader_cfg_t;
 
 /* Advance the state machine by one keyboard report. `now_us` is a monotonic
-   microsecond clock. Returns what the caller should do with the report. */
+   microsecond clock. Strips the withheld keys from `report` (in place) and
+   returns what the caller should do with it. */
 leader_result_t leader_process(leader_state_t *s, const leader_cfg_t *cfg,
-                               const leader_report_t *report, uint64_t now_us);
+                               leader_report_t *report, uint64_t now_us);

@@ -268,11 +268,6 @@ void switch_virtual_desktop(device_t *state, output_t *output, int new_index, in
 void do_screen_switch(device_t *state, int direction) {
     output_t *output = &state->config.output[state->active_output];
 
-    /* Hotkey-only mode: never switch by moving the mouse to the screen border.
-       The output-toggle hotkey still works (it does not check this flag). */
-    if (state->config.switch_hotkey_only)
-        return;
-
     /* No switching allowed if explicitly disabled or in gaming mode */
     if (state->switch_lock || state->gaming_mode)
         return;
@@ -282,6 +277,12 @@ void do_screen_switch(device_t *state, int direction) {
         if (output->screen_index == 1) { /* We are at the border -> switch outputs */
             /* No switching allowed if mouse button is held. Should only apply to the border! */
             if (state->mouse_buttons)
+                return;
+
+            /* Hotkey-only mode: never switch PCs by moving the mouse to the
+               border (the leader hotkey still does). Moving between the screens
+               of one PC (below) is unaffected. */
+            if (state->config.switch_hotkey_only)
                 return;
 
             switch_to_another_pc(state, output, 1 - state->active_output, direction);

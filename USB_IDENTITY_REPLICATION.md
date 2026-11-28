@@ -55,12 +55,21 @@ clavier ──┤ 1. capture identité (VID/PID/chaînes)                    │
   pilotées par une petite machine à états (`CAP_DEVICE → CAP_MFR → CAP_PROD →
   CAP_SER`) dont les callbacks de complétion enchaînent les lectures :
   - `tuh_vid_pid_get()` → VID / PID (sans transfert) ;
-  - `tuh_descriptor_get_device()` → `bcdDevice` ;
+  - `tuh_descriptor_get_device()` → `bcdDevice` et les index des chaînes ;
   - `tuh_descriptor_get_{manufacturer,product,serial}_string()` → chaînes,
-    converties d'UTF-16LE en ASCII par `utf16_desc_to_ascii()`.
+    converties d'UTF-16LE en ASCII par `utf16_desc_to_ascii()` (bornées par la
+    longueur réellement reçue). Une chaîne que le clavier n'a pas (index 0) est
+    **sautée**, les suivantes sont quand même lues ; une chaîne refusée (STALL)
+    reste vide.
+- La capture démarre pendant que TinyUSB configure encore les autres interfaces
+  du clavier sur l'unique canal de contrôle : une lecture qui ne peut pas
+  démarrer est **réessayée** au tic suivant (20 Hz), dans la limite de 2 s.
 - Quand tout est lu, la machine passe à `CAP_DONE` ; la **finalisation**
   (`capture_finish` : `apply_identity` + sauvegarde flash + envoi UART) a lieu
-  dans le contexte de la tâche, **jamais** dans un callback USB.
+  dans le contexte de la tâche, **jamais** dans un callback USB. Une capture qui
+  échoue (descripteur device illisible, délai dépassé) est **abandonnée sans rien
+  appliquer** : un enregistrement partiel n'écrase jamais la bonne identité en
+  flash.
 
 **Pourquoi asynchrone ?** Ainsi core1 n'est jamais bloqué : un périphérique qui
 resterait branché sans répondre à un transfert de contrôle ne peut plus figer la
@@ -97,8 +106,26 @@ sur le fil. Comme un paquet UART ne transporte que 8 octets utiles, l'identité
   - une fois le buffer complet : validation `magic` + `valid`, forçage des
     terminateurs NUL des chaînes, puis `apply_identity()`.
 
-La transmission n'est déclenchée que par une **capture locale**, jamais par une
-réception → pas de boucle d'écho entre les deux cartes.
+La transmission est déclenchée par une **capture locale** ou par la reprise
+ci-dessous, **jamais par une réception** → pas de boucle d'écho entre les deux
+cartes. Une seule carte est **source** : celle où le clavier est branché, et A
+si les deux cartes en ont un (p. ex. un récepteur de souris sur B qui expose
+aussi une interface clavier). B n'applique alors pas sa propre capture, et A
+ignore ce qu'il reçoit : les deux captures ne se disputent jamais la flash.
+L'enregistrement est figé au début de chaque envoi (pas de mélange de deux
+identités). Une chaîne refusée par le clavier (STALL) reste vide ; toute autre
+erreur de transfert abandonne la capture.
+
+**Reprise** : l'envoi n'a pas d'accusé de réception. Chaque carte met donc une
+empreinte 16 bits de son identité dans son heartbeat (1 Hz, `data16[1]`). La
+carte source (celle où le clavier est branché ; A si les deux en ont un) renvoie
+son identité quand l'empreinte de l'autre carte diffère. Un morceau perdu, ou une
+carte éteinte ou redémarrée au moment de la capture, se rattrape ainsi en une à
+deux secondes. Une carte qui ne participe pas (clonage désactivé, mode config,
+firmware d'origine) envoie `0` et n'est jamais relancée.
+
+Une carte en **mode config** ignore les identités reçues : ses descripteurs ne
+les utilisent pas, et la ré-énumération couperait la session de configuration.
 
 ### 3.4 Ré-énumération (côté USB device, core0)
 
@@ -106,9 +133,14 @@ Le PC lit le descripteur *device* au branchement du **Pico**, pas du clavier.
 Pour qu'il relise la nouvelle identité, la carte se déconnecte puis se reconnecte
 sur son port USB :
 
-- `identity_reenumerate_task()` (`src/main.c`, core0, 60 Hz) est une petite
-  machine à états non bloquante : `tud_disconnect()` → attente ~120 ms
-  (horloge µs, sans blocage) → `tud_connect()`.
+- `identity_reenumerate_task()` (`src/identity.c`, lancée depuis `src/main.c`,
+  core0, 60 Hz) est une petite machine à états non bloquante :
+  `tud_disconnect()` → attente ~120 ms (horloge µs, sans blocage) →
+  `tud_connect()`.
+- La demande reste en attente tant que le PC n'a pas fini d'énumérer la carte, et
+  tombe d'elle-même si le PC a lu le descripteur device **après** le changement
+  (il connaît déjà la nouvelle identité) : `tud_descriptor_device_cb` note la
+  génération servie.
 - La ré-énumération est faite sur **chaque** carte (A après sa capture, B après
   réception), donc les deux PC relisent la même identité.
 
@@ -186,12 +218,12 @@ périphérique réel lu depuis `/sys` sous Linux).
   qui lit une interface HID vendor spécifique (RGB, macros) ne la retrouvera pas,
   même avec le bon VID/PID.
 - **Course inter-cœurs** : `present_identity` est écrite par core1 et lue par
-  core0 dans les callbacks de descripteurs. `apply_identity` publie en trois
-  temps avec barrières mémoire (`__sync_synchronize`) : `valid = 0` → copie du
-  contenu → `valid = 1`. Pendant la brève fenêtre de mise à jour,
-  `identity_to_present()` renvoie donc `NULL` et l'hôte obtient l'identité
-  statique (jamais un enregistrement à moitié écrit), au lieu d'un mélange
-  incohérent.
+  core0 dans les callbacks de descripteurs. Elle est protégée par un **seqlock** :
+  l'écrivain rend le compteur impair pendant l'écriture, le lecteur
+  (`identity_to_present`) copie l'enregistrement et recommence si le compteur a
+  bougé. Le descripteur est construit depuis cette copie, jamais depuis un
+  enregistrement à moitié écrit ; si l'écriture dure, l'hôte obtient l'identité
+  statique pour cette lecture.
 
 ---
 
@@ -203,6 +235,7 @@ périphérique réel lu depuis `/sys` sous Linux).
 | `src/usb_descriptors.c` / `.h` | Descripteurs device + chaînes construits depuis l'identité |
 | `src/include/structs.h` | Type `usb_identity_t`, champs config + état |
 | `src/usb.c` | Déclenche la capture dans `tuh_hid_mount_cb()` |
+| `src/tasks.c`, `src/handlers.c` | Empreinte de l'identité dans le heartbeat, reprise de la synchro |
 | `src/uart.c` | Enregistre le handler `IDENTITY_SYNC_MSG` |
 | `src/include/protocol.h` | Ajoute le type `IDENTITY_SYNC_MSG` |
 | `src/main.c` | Ajoute les tâches (ré-énumération core0, capture/envoi core1) |
