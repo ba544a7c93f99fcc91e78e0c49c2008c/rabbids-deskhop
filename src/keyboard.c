@@ -41,9 +41,9 @@ hotkey_combo_t hotkeys[] = {
      .acknowledge    = true,
      .action_handler = &screenlock_hotkey_handler},
 
-    /* Numeric keypad pinned to output A: on / off (not persisted, see NUMPAD.md) */
+    /* Numeric keypad + Right Ctrl pinned to output A: on / off (not persisted, see NUMPAD.md) */
     {.modifier       = KEYBOARD_MODIFIER_RIGHTCTRL,
-     .keys           = {HID_KEY_N},
+     .keys           = {HID_KEY_NUM_LOCK},
      .key_count      = 1,
      .acknowledge    = true,
      .action_handler = &numpad_to_a_hotkey_handler},
@@ -330,10 +330,10 @@ static void from_numpad_report(const numpad_report_t *src, hid_keyboard_report_t
         dst->keycode[i] = src->keycode[i];
 }
 
-/* Numeric keypad pinned to output A, while B is active: the keypad keys go to
-   A, everything else to B. Exactly one report per host for each event: B gets
-   the rest, A gets the keypad part only while a keypad key is (or just was)
-   held, so typing on B doesn't spam A with empty reports. */
+/* Numeric keypad pinned to output A, while B is active: the keypad keys and
+   Right Ctrl go to A, everything else to B. Exactly one report per host for
+   each event: B gets the rest, A gets its part only while one of its keys is
+   (or just was) held, so typing on B doesn't spam A with empty reports. */
 static void send_key_numpad_split(hid_keyboard_report_t *combined, device_t *state) {
     numpad_report_t in, pinned, rest;
     hid_keyboard_report_t pinned_report, rest_report;

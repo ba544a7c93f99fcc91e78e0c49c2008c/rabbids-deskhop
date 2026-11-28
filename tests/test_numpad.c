@@ -45,6 +45,8 @@ static int g_failures = 0;
 #define MOD_LCTRL    0x01
 #define MOD_LSHIFT   0x02
 #define MOD_LGUI     0x08
+#define MOD_RCTRL    0x10
+#define MOD_RALT     0x40 /* AltGr on the CA-FR layout */
 
 static numpad_report_t rpt(uint8_t modifier, uint8_t k0, uint8_t k1, uint8_t k2) {
     numpad_report_t r;
@@ -92,17 +94,33 @@ static void test_lone_modifier_stays_off_a(void) {
 
     CHECK(pinned.modifier == 0, "Ctrl/GUI alone never reach A");
     CHECK(rest.modifier == (MOD_LCTRL | MOD_LGUI), "Ctrl/GUI alone go to the active output");
+
+    in = rpt(MOD_RCTRL, 0, 0, 0);
+    numpad_split(&in, &pinned, &rest);
+    CHECK(pinned.modifier == MOD_RCTRL && rest.modifier == 0, "Right Ctrl alone goes to A only");
+
+    in = rpt(MOD_RCTRL | MOD_RALT | MOD_LSHIFT, K_A, 0, 0);
+    numpad_split(&in, &pinned, &rest);
+    numpad_report_t want_p = rpt(MOD_RCTRL, 0, 0, 0), want_r = rpt(MOD_RALT | MOD_LSHIFT, K_A, 0, 0);
+    CHECK(same(&pinned, &want_p), "Right Ctrl + letter: Right Ctrl still to A");
+    CHECK(same(&rest, &want_r), "letter, AltGr and Shift stay on B");
 }
 
 static void test_modifier_with_keypad(void) {
     printf("modifier + keypad\n");
-    numpad_report_t in = rpt(MOD_LCTRL, KP_1, 0, 0), pinned, rest;
+    numpad_report_t in = rpt(MOD_RCTRL, KP_1, 0, 0), pinned, rest;
     numpad_split(&in, &pinned, &rest);
 
-    numpad_report_t want_pinned = rpt(MOD_LCTRL, KP_1, 0, 0);
-    numpad_report_t want_rest   = rpt(MOD_LCTRL, 0, 0, 0);
-    CHECK(same(&pinned, &want_pinned), "Ctrl + keypad 1 reaches A as a shortcut");
-    CHECK(same(&rest, &want_rest), "the held Ctrl stays on the active output");
+    numpad_report_t want_pinned = rpt(MOD_RCTRL, KP_1, 0, 0);
+    numpad_report_t empty       = rpt(0, 0, 0, 0);
+    CHECK(same(&pinned, &want_pinned), "Right Ctrl + keypad 1 reaches A as a shortcut");
+    CHECK(same(&rest, &empty), "B sees nothing of it");
+
+    in = rpt(MOD_LCTRL | MOD_LSHIFT, KP_1, 0, 0);
+    numpad_split(&in, &pinned, &rest);
+    numpad_report_t want_p2 = rpt(0, KP_1, 0, 0), want_r2 = rpt(MOD_LCTRL | MOD_LSHIFT, 0, 0, 0);
+    CHECK(same(&pinned, &want_p2), "left modifiers never reach A, even with the keypad");
+    CHECK(same(&rest, &want_r2), "left modifiers stay held on B");
 }
 
 static void test_mixed_report(void) {
@@ -118,7 +136,7 @@ static void test_mixed_report(void) {
     uint8_t want_r[NUMPAD_KEYS] = {K_A, K_NONUS_BS, K_C, 0, 0, 0};
     CHECK(memcmp(pinned.keycode, want_p, sizeof want_p) == 0, "keypad keys packed, in order");
     CHECK(memcmp(rest.keycode, want_r, sizeof want_r) == 0, "other keys packed, in order");
-    CHECK(pinned.modifier == MOD_LSHIFT && rest.modifier == MOD_LSHIFT, "Shift on both sides");
+    CHECK(pinned.modifier == 0 && rest.modifier == MOD_LSHIFT, "Shift stays on B");
 }
 
 static void test_gaps_and_full_keypad(void) {
@@ -137,9 +155,9 @@ static void test_gaps_and_full_keypad(void) {
 
 static void test_in_place_aliasing(void) {
     printf("aliasing\n");
-    numpad_report_t r = rpt(MOD_LCTRL, K_A, KP_0, KP_NUM_LOCK), rest;
+    numpad_report_t r = rpt(MOD_LCTRL | MOD_RCTRL, K_A, KP_0, KP_NUM_LOCK), rest;
     numpad_split(&r, &r, &rest);
-    numpad_report_t want_pinned = rpt(MOD_LCTRL, KP_0, KP_NUM_LOCK, 0);
+    numpad_report_t want_pinned = rpt(MOD_RCTRL, KP_0, KP_NUM_LOCK, 0);
     numpad_report_t want_rest   = rpt(MOD_LCTRL, K_A, 0, 0);
     CHECK(same(&r, &want_pinned), "in == pinned works");
     CHECK(same(&rest, &want_rest), "rest correct when in == pinned");
@@ -189,24 +207,33 @@ static void test_route_typing_on_b(void) {
     route_sim_t sim = {0};
     step(&sim, rpt(0, K_A, 0, 0));
     step(&sim, rpt(MOD_LSHIFT, K_A, K_C, 0));
-    step(&sim, rpt(MOD_LCTRL | MOD_LGUI, 0, 0, 0));
+    step(&sim, rpt(MOD_LCTRL | MOD_LGUI | MOD_RALT, 0, 0, 0));
+    step(&sim, rpt(MOD_LCTRL, KP_1, 0, 0));
+    CHECK(sim.sent_to_a == 1 && sim.last_a.modifier == 0, "left Ctrl + keypad: only the key reaches A");
     step(&sim, rpt(0, 0, 0, 0));
-    CHECK(sim.sent_to_a == 0, "letters and lone modifiers never reach A");
+    CHECK(sim.sent_to_a == 2, "released on A");
+    step(&sim, rpt(MOD_LSHIFT, K_C, 0, 0));
+    step(&sim, rpt(0, 0, 0, 0));
+    CHECK(sim.sent_to_a == 2, "letters and left/AltGr modifiers never reach A");
 }
 
 static void test_route_modifier_held_after_keypad(void) {
-    printf("route: Ctrl held across a keypad key\n");
+    printf("route: Right Ctrl held across a keypad key\n");
     route_sim_t sim = {0};
-    numpad_report_t empty = rpt(0, 0, 0, 0), ctrl_kp1 = rpt(MOD_LCTRL, KP_1, 0, 0);
+    numpad_report_t empty = rpt(0, 0, 0, 0), rctrl = rpt(MOD_RCTRL, 0, 0, 0);
+    numpad_report_t rctrl_kp1 = rpt(MOD_RCTRL, KP_1, 0, 0);
 
-    step(&sim, rpt(MOD_LCTRL, 0, 0, 0));
-    CHECK(sim.sent_to_a == 0, "Ctrl alone: nothing to A");
-    step(&sim, ctrl_kp1);
-    CHECK(sim.sent_to_a == 1 && same(&sim.last_a, &ctrl_kp1), "Ctrl + KP1 reaches A");
-    step(&sim, rpt(MOD_LCTRL, 0, 0, 0));
-    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &empty), "KP1 up, Ctrl held: A fully released");
-    step(&sim, rpt(0, 0, 0, 0));
-    CHECK(sim.sent_to_a == 2, "Ctrl up: nothing more to A");
+    step(&sim, rctrl);
+    CHECK(sim.sent_to_a == 1 && same(&sim.last_a, &rctrl), "Right Ctrl down reaches A");
+    CHECK(same(&sim.last_b, &empty), "B never sees Right Ctrl");
+    step(&sim, rctrl_kp1);
+    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &rctrl_kp1), "Right Ctrl + KP1 reaches A");
+    step(&sim, rctrl);
+    CHECK(sim.sent_to_a == 3 && same(&sim.last_a, &rctrl), "KP1 up, Right Ctrl still held on A");
+    step(&sim, empty);
+    CHECK(sim.sent_to_a == 4 && same(&sim.last_a, &empty) && !sim.down_on_a, "Right Ctrl up: released on A");
+    step(&sim, empty);
+    CHECK(sim.sent_to_a == 4, "nothing more to A");
 }
 
 static void test_route_mixed_keys(void) {

@@ -82,12 +82,13 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     send_value(state->switch_lock, SWITCH_LOCK_MSG);
 }
 
-/* This key combo turns the numeric keypad pinned to output A on or off. Local to
+/* This key combo turns the numeric keypad (+ Right Ctrl) pinned to output A on or off. Local to
    the board the keyboard is plugged into (that's where reports are split). */
 void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     state->numpad_to_a ^= 1;
 
-    /* Turned off while a keypad key is held on A: release it there, or it sticks. */
+    /* Turned off while a keypad key or Right Ctrl is held on A: release it there,
+       or it sticks. */
     if (!state->numpad_to_a && state->numpad_down_on_a) {
         hid_keyboard_report_t empty_report = {0};
 

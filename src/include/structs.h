@@ -180,7 +180,7 @@ typedef struct {
     /* Numeric keypad pinned to output A (numpad.c, keyboard.c send_key). Runtime
        only: starts from NUMPAD_TO_OUTPUT_A, toggled by the hotkey, not persisted. */
     bool numpad_to_a;      // While B is active, keypad keys still go to A
-    bool numpad_down_on_a; // A holds a pinned keypad key: next pinned report must reach it
+    bool numpad_down_on_a; // A holds a pinned key (keypad, Right Ctrl): next pinned report must reach it
 
     /* USB identity cloning (replicate the keyboard's VID/PID/strings on the outputs) */
     usb_identity_t present_identity;        // Identity currently announced to the host

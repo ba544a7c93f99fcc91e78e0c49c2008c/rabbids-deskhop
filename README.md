@@ -124,7 +124,7 @@ To make use of this feature, first set up the OS for each output in config (sinc
 
 ### Numeric Keypad Pinned To Output A
 
-While output B is active, the numeric keypad keeps going to output A (the PC that drives B through COM injection); the rest of the keyboard follows the active output. On by default (`NUMPAD_TO_OUTPUT_A`), ```RIGHT CTRL + N``` turns it on or off until the next reboot. See [NUMPAD.md](NUMPAD.md).
+While output B is active, the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. On by default (`NUMPAD_TO_OUTPUT_A`), ```RIGHT CTRL + NUM LOCK``` turns it on or off until the next reboot. See [NUMPAD.md](NUMPAD.md).
 
 ### Gaming Mode
 
@@ -247,7 +247,7 @@ _Usage_:
 - ```Right CTRL + Right ALT``` - Toggle slower mouse mode
 - ```Right CTRL + K``` - Lock/Unlock mouse desktop switching
 - ```Right CTRL + L``` - Lock both outputs at once (set output OS before, see shortcuts below)
-- ```Right CTRL + N``` - Numeric keypad always to output A on/off (see [NUMPAD.md](NUMPAD.md))
+- ```Right CTRL + Num Lock``` - Numeric keypad and Right Ctrl always to output A on/off (see [NUMPAD.md](NUMPAD.md))
 - ~~```Left Shift```~~ ```Left CTRL + Right Shift + G``` - Toggle gaming mode (lock to screen, act as standard mouse)
 - ```Left CTRL + Right Shift + S``` - Enable screensaver
 - ```Left CTRL + Right Shift + X``` - Disable screensaver

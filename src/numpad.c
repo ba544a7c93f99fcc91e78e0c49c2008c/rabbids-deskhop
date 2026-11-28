@@ -43,9 +43,9 @@ void numpad_split(const numpad_report_t *in, numpad_report_t *pinned, numpad_rep
             r.keycode[nr++] = key;
     }
 
-    /* Modifiers go with the keypad only while a keypad key is down. */
-    p.modifier = np ? in->modifier : 0;
-    r.modifier = in->modifier;
+    /* Right Ctrl belongs to the command zone, every other modifier to B. */
+    p.modifier = in->modifier & NUMPAD_MOD_RIGHTCTRL;
+    r.modifier = in->modifier & (uint8_t)~NUMPAD_MOD_RIGHTCTRL;
 
     /* Written last so that `in` may alias `pinned` or `rest`. */
     *pinned = p;
@@ -56,7 +56,7 @@ bool numpad_route(const numpad_report_t *in, bool *down_on_a, numpad_report_t *p
                   numpad_report_t *rest) {
     numpad_split(in, pinned, rest);
 
-    bool pinned_down = pinned->keycode[0] != 0;
+    bool pinned_down = pinned->keycode[0] != 0 || pinned->modifier != 0;
     bool send_to_a   = pinned_down || *down_on_a;
 
     *down_on_a = pinned_down;
