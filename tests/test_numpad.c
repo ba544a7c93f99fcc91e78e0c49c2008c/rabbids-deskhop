@@ -151,6 +151,89 @@ static void test_in_place_aliasing(void) {
     CHECK(same(&pinned, &want_p2) && same(&r, &want_r2), "in == rest works");
 }
 
+/* Feeds a sequence of reports through numpad_route, as send_key does while B
+   is active, and records what reaches A. */
+typedef struct {
+    bool down_on_a;
+    int sent_to_a;            /* reports sent to A so far */
+    numpad_report_t last_a;   /* last report A received */
+    numpad_report_t last_b;   /* last report B received */
+} route_sim_t;
+
+static void step(route_sim_t *sim, numpad_report_t in) {
+    numpad_report_t pinned, rest;
+    if (numpad_route(&in, &sim->down_on_a, &pinned, &rest)) {
+        sim->sent_to_a++;
+        sim->last_a = pinned;
+    }
+    sim->last_b = rest;
+}
+
+static void test_route_press_release(void) {
+    printf("route: keypad press / release\n");
+    route_sim_t sim = {0};
+    numpad_report_t empty = rpt(0, 0, 0, 0), kp1 = rpt(0, KP_1, 0, 0);
+
+    step(&sim, kp1);
+    CHECK(sim.sent_to_a == 1 && same(&sim.last_a, &kp1), "KP1 down reaches A");
+    CHECK(same(&sim.last_b, &empty), "B gets nothing held");
+    step(&sim, empty);
+    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &empty), "KP1 up: A gets the release");
+    CHECK(!sim.down_on_a, "nothing held on A afterwards");
+    step(&sim, empty);
+    CHECK(sim.sent_to_a == 2, "no extra report once released");
+}
+
+static void test_route_typing_on_b(void) {
+    printf("route: typing on B\n");
+    route_sim_t sim = {0};
+    step(&sim, rpt(0, K_A, 0, 0));
+    step(&sim, rpt(MOD_LSHIFT, K_A, K_C, 0));
+    step(&sim, rpt(MOD_LCTRL | MOD_LGUI, 0, 0, 0));
+    step(&sim, rpt(0, 0, 0, 0));
+    CHECK(sim.sent_to_a == 0, "letters and lone modifiers never reach A");
+}
+
+static void test_route_modifier_held_after_keypad(void) {
+    printf("route: Ctrl held across a keypad key\n");
+    route_sim_t sim = {0};
+    numpad_report_t empty = rpt(0, 0, 0, 0), ctrl_kp1 = rpt(MOD_LCTRL, KP_1, 0, 0);
+
+    step(&sim, rpt(MOD_LCTRL, 0, 0, 0));
+    CHECK(sim.sent_to_a == 0, "Ctrl alone: nothing to A");
+    step(&sim, ctrl_kp1);
+    CHECK(sim.sent_to_a == 1 && same(&sim.last_a, &ctrl_kp1), "Ctrl + KP1 reaches A");
+    step(&sim, rpt(MOD_LCTRL, 0, 0, 0));
+    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &empty), "KP1 up, Ctrl held: A fully released");
+    step(&sim, rpt(0, 0, 0, 0));
+    CHECK(sim.sent_to_a == 2, "Ctrl up: nothing more to A");
+}
+
+static void test_route_mixed_keys(void) {
+    printf("route: keypad and letter together\n");
+    route_sim_t sim = {0};
+    numpad_report_t kp7 = rpt(0, KP_7, 0, 0), a = rpt(0, K_A, 0, 0);
+
+    step(&sim, rpt(0, KP_7, K_A, 0));
+    CHECK(same(&sim.last_a, &kp7) && same(&sim.last_b, &a), "each key reaches its own PC");
+    step(&sim, rpt(0, KP_7, 0, 0));
+    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &kp7), "KP7 still held on A");
+    step(&sim, rpt(0, 0, 0, 0));
+    CHECK(sim.sent_to_a == 3 && !sim.down_on_a, "released on A");
+}
+
+static void test_route_reset_after_switch(void) {
+    printf("route: output switch resets the tracking\n");
+    route_sim_t sim = {0};
+    numpad_report_t kp7 = rpt(0, KP_7, 0, 0);
+
+    step(&sim, kp7);
+    /* release_all_keys() on an output switch: A got an empty report elsewhere. */
+    sim.down_on_a = false;
+    step(&sim, kp7);
+    CHECK(sim.sent_to_a == 2 && same(&sim.last_a, &kp7), "a still-held key is pressed again on A");
+}
+
 int main(void) {
     test_keypad_membership();
     test_plain_typing_untouched();
@@ -159,6 +242,11 @@ int main(void) {
     test_mixed_report();
     test_gaps_and_full_keypad();
     test_in_place_aliasing();
+    test_route_press_release();
+    test_route_typing_on_b();
+    test_route_modifier_held_after_keypad();
+    test_route_mixed_keys();
+    test_route_reset_after_switch();
 
     printf("\nnumpad: %d/%d checks passed\n", g_checks - g_failures, g_checks);
     if (g_failures) {

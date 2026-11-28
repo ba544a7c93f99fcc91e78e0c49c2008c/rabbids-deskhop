@@ -37,3 +37,11 @@ bool numpad_is_key(uint8_t key);
  *  - rest:   every other key, plus the modifiers (always).
  * Keys keep their relative order; unused slots are zero. `in` may alias an output. */
 void numpad_split(const numpad_report_t *in, numpad_report_t *pinned, numpad_report_t *rest);
+
+/* One routing step while output B is active: splits `in` (see numpad_split) and
+ * returns true when `pinned` must be sent to A, i.e. a keypad key is held, or
+ * was held on A until now (one last report releases it there). `down_on_a`
+ * tracks that across reports; reset it to false whenever A gets a release
+ * from elsewhere (output switch). Typing on B alone never sends anything to A. */
+bool numpad_route(const numpad_report_t *in, bool *down_on_a, numpad_report_t *pinned,
+                  numpad_report_t *rest);

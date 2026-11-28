@@ -51,3 +51,14 @@ void numpad_split(const numpad_report_t *in, numpad_report_t *pinned, numpad_rep
     *pinned = p;
     *rest   = r;
 }
+
+bool numpad_route(const numpad_report_t *in, bool *down_on_a, numpad_report_t *pinned,
+                  numpad_report_t *rest) {
+    numpad_split(in, pinned, rest);
+
+    bool pinned_down = pinned->keycode[0] != 0;
+    bool send_to_a   = pinned_down || *down_on_a;
+
+    *down_on_a = pinned_down;
+    return send_to_a;
+}

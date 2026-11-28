@@ -122,6 +122,10 @@ This will make sure you won't accidentally leave your current screen. To turn of
 You can lock both computers at once by using ```RIGHT CTRL + L```.
 To make use of this feature, first set up the OS for each output in config (since the shortcuts are different).
 
+### Numeric Keypad Pinned To Output A
+
+While output B is active, the numeric keypad keeps going to output A (the PC that drives B through COM injection); the rest of the keyboard follows the active output. On by default (`NUMPAD_TO_OUTPUT_A`), ```RIGHT CTRL + N``` turns it on or off until the next reboot. See [NUMPAD.md](NUMPAD.md).
+
 ### Gaming Mode
 
 If you're gaming, there is a chance your game might not work properly with absolute mouse mode. To address that issue, a **gaming mode** is introduced, toggled by ```LEFT CTRL + RIGHT SHIFT + G```. When in gaming mode, you are locked to the current screen and your mouse behaves like a standard relative mouse. This should also fix various virtual machine issues, currently unsupported operating systems etc.
@@ -243,6 +247,7 @@ _Usage_:
 - ```Right CTRL + Right ALT``` - Toggle slower mouse mode
 - ```Right CTRL + K``` - Lock/Unlock mouse desktop switching
 - ```Right CTRL + L``` - Lock both outputs at once (set output OS before, see shortcuts below)
+- ```Right CTRL + N``` - Numeric keypad always to output A on/off (see [NUMPAD.md](NUMPAD.md))
 - ~~```Left Shift```~~ ```Left CTRL + Right Shift + G``` - Toggle gaming mode (lock to screen, act as standard mouse)
 - ```Left CTRL + Right Shift + S``` - Enable screensaver
 - ```Left CTRL + Right Shift + X``` - Disable screensaver

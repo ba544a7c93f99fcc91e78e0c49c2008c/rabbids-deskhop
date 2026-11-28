@@ -339,19 +339,14 @@ static void send_key_numpad_split(hid_keyboard_report_t *combined, device_t *sta
     hid_keyboard_report_t pinned_report, rest_report;
 
     to_numpad_report(combined, &in);
-    numpad_split(&in, &pinned, &rest);
+    bool send_to_a = numpad_route(&in, &state->numpad_down_on_a, &pinned, &rest);
     from_numpad_report(&pinned, &pinned_report);
     from_numpad_report(&rest, &rest_report);
 
     route_kbd_report(&rest_report, OUTPUT_B, state);
 
-    bool pinned_down = pinned.keycode[0] != 0;
-
-    /* Send the keypad part when a keypad key is held, and once more to release it. */
-    if (pinned_down || state->numpad_down_on_a) {
+    if (send_to_a)
         route_kbd_report(&pinned_report, OUTPUT_A, state);
-        state->numpad_down_on_a = pinned_down;
-    }
 }
 
 /* If keys need to go locally, queue packet to kbd queue, else send them through UART */

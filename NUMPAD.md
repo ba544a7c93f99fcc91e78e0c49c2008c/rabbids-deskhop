@@ -54,6 +54,10 @@ remettrait tous les réglages à leurs valeurs par défaut).
 Le raccourci agit sur la carte où le clavier est branché, puisque c'est elle qui
 répartit les touches.
 
+Ctrl droit + N est capturé par la carte et n'arrive à aucun des deux PC, même
+avec d'autres modificateurs : Ctrl droit + Maj + N (nouvelle fenêtre privée)
+non plus. Ctrl gauche + N passe normalement.
+
 ## Fonctionnement technique
 
 `send_key()` (`src/keyboard.c`) reçoit l'état combiné du clavier à chaque
@@ -61,7 +65,7 @@ rapport.
 
 - **Sortie active A**, ou réglage coupé : le rapport entier part vers la sortie
   active, comme avant.
-- **Sortie active B** : `numpad_split()` (`src/numpad.c`) coupe le rapport en
+- **Sortie active B** : `numpad_route()` (`src/numpad.c`) coupe le rapport en
   deux. Le reste part vers B. La partie pavé part vers A seulement si une touche
   du pavé est tenue, ou vient d'être relâchée (un dernier rapport pour la
   relâcher) : taper sur B n'envoie rien à A.
@@ -79,6 +83,8 @@ tenues sur A.
 
 - **Voyants du clavier** : ils suivent la sortie active. Sur B, le voyant Verr
   Num montre l'état de B, pas celui de A, alors que la touche Verr Num agit sur A.
+  Si Verr Num est désactivé sur A, les touches du pavé y arrivent comme flèches,
+  Origine, Fin… : appuyer sur Verr Num depuis B le réactive sur A.
 - **Fenêtre de A** : les touches du pavé arrivent dans la fenêtre qui a le focus
   sur A.
 - **Deux claviers** : l'état des claviers est combiné (`combine_kbd_states`) ; le
@@ -87,13 +93,15 @@ tenues sur A.
 ## Tests
 
 `tests/test_numpad.c` (compilé sur la machine hôte, `cd tests && make`) vérifie
-l'appartenance au pavé, la répartition des touches et des modificateurs.
+l'appartenance au pavé, la répartition des touches et des modificateurs, et des
+séquences de routage : appui puis relâchement, frappe sur B, Ctrl tenu autour
+d'une touche du pavé, changement de sortie.
 
 ## Fichiers
 
 | Fichier | Rôle |
 |---|---|
-| `src/numpad.c`, `src/include/numpad.h` | Fonctions pures : touche du pavé, répartition d'un rapport |
+| `src/numpad.c`, `src/include/numpad.h` | Fonctions pures : touche du pavé, répartition d'un rapport, envoi à A ou non |
 | `src/keyboard.c` | `send_key()` : routage des deux parties ; raccourci Ctrl droit + N |
 | `src/handlers.c` | `numpad_to_a_hotkey_handler` : bascule, relâche le pavé sur A si besoin |
 | `src/include/structs.h` | `numpad_to_a`, `numpad_down_on_a` dans `device_t` |
