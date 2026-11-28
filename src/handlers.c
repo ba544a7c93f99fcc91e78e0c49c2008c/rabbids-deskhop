@@ -85,17 +85,22 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
 /* This key combo turns the numeric keypad (+ Right Ctrl) pinned to output A on
    or off, on both boards: the receiving board needs the same setting to keep
    only its own share of its local keyboards (see combine_kbd_states_for_pc). */
-void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
-    /* Turned off while a keypad key or Right Ctrl is held on A: release it there,
-       or it sticks. */
-    if (state->numpad_to_a && state->numpad_route.down_on_a) {
-        hid_keyboard_report_t empty_report = {0};
+/* Turning the split off while a keypad key or Right Ctrl is held on A: release
+   it there, or it sticks. */
+static void numpad_release_on_a(device_t *state) {
+    if (!state->numpad_to_a || !state->numpad_route.down_on_a)
+        return;
 
-        if (BOARD_ROLE == OUTPUT_A)
-            queue_kbd_report(&empty_report, state);
-        else
-            queue_packet((uint8_t *)&empty_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
-    }
+    hid_keyboard_report_t empty_report = {0};
+
+    if (BOARD_ROLE == OUTPUT_A)
+        queue_kbd_report(&empty_report, state);
+    else
+        queue_packet((uint8_t *)&empty_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+}
+
+void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
+    numpad_release_on_a(state);
 
     state->numpad_to_a ^= 1;
     numpad_route_reset(&state->numpad_route);
@@ -233,8 +238,10 @@ void handle_mouse_abs_uart_msg(uart_packet_t *packet, device_t *state) {
 /* Function handles request to switch output  */
 void handle_output_select_msg(uart_packet_t *packet, device_t *state) {
     state->active_output = packet->data[0];
-    if (state->tud_connected)
-        release_all_keys(state);
+    /* Always: besides queueing a release for this PC (skipped by queue_kbd_report
+       when no PC is connected), it clears the stored key states and the keypad
+       split's record of what each PC holds. */
+    release_all_keys(state);
 #ifdef DH_INJECT
     inject_note_output_switch();
 #endif
@@ -270,7 +277,13 @@ void handle_set_report_msg(uart_packet_t *packet, device_t *state) {
 /* Process request to block mouse from switching, update internal state */
 /* The other board toggled the numeric keypad pinned to output A */
 void handle_numpad_to_a_msg(uart_packet_t *packet, device_t *state) {
-    state->numpad_to_a = packet->data[0] ? true : false;
+    bool enable = packet->data[0] ? true : false;
+
+    /* Same as the hotkey: a key this board's keyboard holds on A is released. */
+    if (!enable)
+        numpad_release_on_a(state);
+
+    state->numpad_to_a = enable;
     numpad_route_reset(&state->numpad_route);
 }
 

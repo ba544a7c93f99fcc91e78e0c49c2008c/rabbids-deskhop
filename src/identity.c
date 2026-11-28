@@ -141,6 +141,7 @@ static uint8_t  cap_addr;
 static uint64_t cap_start_us;
 static usb_identity_t cap_id;
 static uint8_t  cap_str_index[3];  /* iManufacturer, iProduct, iSerialNumber */
+static uint8_t  cap_gen;           /* tags each capture's transfers (user_data) */
 static uint16_t cap_buf[64]; /* holds the device descriptor or one string descriptor */
 
 static void capture_cb(tuh_xfer_t *xfer);
@@ -162,19 +163,19 @@ static void capture_kick(void) {
     switch (cap_phase) {
         case CAP_DEVICE:
             started = tuh_descriptor_get_device(cap_addr, cap_buf, sizeof(tusb_desc_device_t),
-                                                capture_cb, 0);
+                                                capture_cb, cap_gen);
             break;
         case CAP_MFR:
             started = tuh_descriptor_get_manufacturer_string(cap_addr, IDENTITY_LANGID,
-                                                             cap_buf, sizeof(cap_buf), capture_cb, 0);
+                                                             cap_buf, sizeof(cap_buf), capture_cb, cap_gen);
             break;
         case CAP_PROD:
             started = tuh_descriptor_get_product_string(cap_addr, IDENTITY_LANGID,
-                                                        cap_buf, sizeof(cap_buf), capture_cb, 0);
+                                                        cap_buf, sizeof(cap_buf), capture_cb, cap_gen);
             break;
         case CAP_SER:
             started = tuh_descriptor_get_serial_string(cap_addr, IDENTITY_LANGID,
-                                                       cap_buf, sizeof(cap_buf), capture_cb, 0);
+                                                       cap_buf, sizeof(cap_buf), capture_cb, cap_gen);
             break;
         default:
             started = true; /* nothing to read */
@@ -193,6 +194,10 @@ static void capture_advance(uint8_t phase) {
 }
 
 static void capture_cb(tuh_xfer_t *xfer) {
+    /* A late completion from an aborted capture must not feed the current one. */
+    if (xfer->user_data != cap_gen || xfer->daddr != cap_addr)
+        return;
+
     bool ok = (xfer->result == XFER_RESULT_SUCCESS);
 
     switch (cap_phase) {
@@ -213,7 +218,13 @@ static void capture_cb(tuh_xfer_t *xfer) {
         case CAP_MFR:
         case CAP_PROD:
         case CAP_SER: {
-            /* A string the device refuses (STALL) stays empty, like a missing one. */
+            /* A string the device refuses (STALL) stays empty, like a missing one;
+               any other failure (timeout, bus error) drops the whole capture
+               rather than persisting a wrongly empty string. */
+            if (!ok && xfer->result != XFER_RESULT_STALLED) {
+                cap_phase = CAP_FAILED;
+                break;
+            }
             char *dst = cap_phase == CAP_MFR  ? cap_id.manufacturer
                       : cap_phase == CAP_PROD ? cap_id.product
                                               : cap_id.serial;
@@ -227,15 +238,30 @@ static void capture_cb(tuh_xfer_t *xfer) {
     }
 }
 
+/* The board whose keyboard identity both outputs present: the one with a
+   keyboard; A when both have one (e.g. a mouse receiver on B that also exposes
+   a keyboard interface). Applied on both ends, so the two captures never fight
+   (crossing pushes, flash writes and re-enumerations on every boot). */
+static bool peer_has_keyboard(device_t *state) {
+    return (state->peer_present_flags & PRESENCE_KBD) != 0;
+}
+
+static bool is_identity_source(device_t *state) {
+    return state->keyboard_connected && (!peer_has_keyboard(state) || BOARD_ROLE == OUTPUT_A);
+}
+
 static void capture_finish(device_t *state) {
     cap_id.magic = USB_IDENTITY_MAGIC;
     cap_id.valid = 1;
 
-    apply_identity(state, &cap_id);
+    /* B with A also holding a keyboard: A's identity wins, ours is dropped. */
+    if (!peer_has_keyboard(state) || BOARD_ROLE == OUTPUT_A) {
+        apply_identity(state, &cap_id);
 
-    /* Share it with the other board so both outputs match. */
-    state->identity_push_offset  = 0;
-    state->identity_push_pending = true;
+        /* Share it with the other board so both outputs match. */
+        state->identity_push_offset  = 0;
+        state->identity_push_pending = true;
+    }
 
     state->identity_capture_addr = 0;
     cap_phase = CAP_IDLE;
@@ -288,6 +314,7 @@ void identity_capture_task(device_t *state) {
     cap_id.pid   = pid;
     cap_addr     = state->identity_capture_addr;
     cap_start_us = time_us_64();
+    cap_gen++;
 
     capture_advance(CAP_DEVICE);
 }
@@ -317,10 +344,8 @@ uint16_t identity_fingerprint(device_t *state) {
 void identity_check_peer(device_t *state, uint16_t peer_fingerprint) {
     if (peer_fingerprint == 0)
         return; /* the other board doesn't take part */
-    if (!state->keyboard_connected || state->identity_capture_addr != 0)
+    if (!is_identity_source(state) || state->identity_capture_addr != 0)
         return;
-    if ((state->peer_present_flags & PRESENCE_KBD) && BOARD_ROLE != OUTPUT_A)
-        return; /* both have a keyboard: A is the source */
 
     uint16_t mine = identity_fingerprint(state);
     if (mine == 0 || mine == 0xFFFF || mine == peer_fingerprint)
@@ -339,7 +364,13 @@ void identity_send_task(device_t *state) {
     if (queue_is_full(&state->uart_tx_queue))
         return;
 
-    const uint8_t *raw = (const uint8_t *)&state->present_identity;
+    /* Snapshot the record when a push starts: an identity applied mid-push
+       must not mix into the chunks already sent. */
+    static usb_identity_t tx;
+    if (state->identity_push_offset == 0)
+        tx = state->present_identity;
+
+    const uint8_t *raw = (const uint8_t *)&tx;
     uint16_t offset    = state->identity_push_offset;
 
     uint8_t len = IDENTITY_CHUNK_BYTES;
@@ -361,6 +392,10 @@ void handle_identity_sync_msg(uart_packet_t *packet, device_t *state) {
     /* In config mode the descriptors don't use it anyway, and the re-enumeration
        would drop the web config / disk session on this PC. */
     if (!state->config.clone_usb_identity || state->config_mode_active)
+        return;
+
+    /* The source keeps its own keyboard's identity (see is_identity_source). */
+    if (is_identity_source(state))
         return;
 
     uint8_t offset = packet->data[0];

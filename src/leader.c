@@ -116,6 +116,12 @@ static leader_result_t step(leader_state_t *s, const leader_cfg_t *cfg,
                 s->state = LEADER_IDLE;
                 return LEADER_PASS;
             }
+            /* One more leader tap (triple tap, "nothing happened" retry):
+               withhold it too and restart the selector window. */
+            if (rising) {
+                withhold(s, cfg->leader_key);
+                s->time_us = now_us;
+            }
             return LEADER_CONSUME; /* holding/releasing the leader: keep waiting */
         }
 

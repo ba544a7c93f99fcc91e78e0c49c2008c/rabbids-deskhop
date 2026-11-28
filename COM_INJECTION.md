@@ -125,7 +125,7 @@ rien et répondent toujours en local (même file pleine).
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
 | `/version` | `DeskHop-inject <n>` (détection de capacités côté script) |
-| `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC |
+| `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |
 
 > **`ok` = mis en file, pas « exécuté ».** Une séquence longue se joue à
 > ~250 rapports/s. Pour savoir quand c'est terminé, *poll* `/status` jusqu'à
@@ -191,9 +191,11 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
   de suite, sans attendre la file.
 - L'état tenu (`key_down`, `mouse_down`) ne vaut que pour **une** cible :
   `target` vers l'autre PC relâche d'abord ce qui est tenu sur l'ancienne cible.
-- Un **changement de sortie** (raccourci ou souris au bord) relâche tout sur les
-  deux PC : l'injecteur oublie alors aussi ses maintiens (`held_*` à 0 dans
-  `/status`) ; les steps déjà en file s'exécutent ensuite normalement.
+- Un **changement de sortie** (raccourci ou souris au bord) relâche le **clavier**
+  sur les deux PC : l'injecteur oublie alors aussi ses touches tenues
+  (`held_mod`/`held_keys` à 0 dans `/status`). Les boutons souris injectés ne
+  sont pas relâchés par un changement de sortie et restent dans `held_btn` :
+  `release_all` ou `/abort` les relâchent.
 - `delay` est limité à **60 000 ms** par ligne (au-delà : `err`) ; enchaîner
   plusieurs `delay` pour attendre plus longtemps.
 - Un mot trop long pour son champ (verbe, nombre, accord) rend toute la ligne

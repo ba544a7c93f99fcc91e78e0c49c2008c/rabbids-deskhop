@@ -49,8 +49,10 @@ que le cas « j'ai armé puis rien ».
 
 Machine à états pure dans `src/leader.c` (`leader_process`, testée par
 `tests/test_leader.c`), appelée par `handle_output_leader` (`src/keyboard.c`) à
-chaque rapport, **une par clavier** (le rapport d'un autre clavier ne peut ni
-simuler un tap ni terminer une séquence) :
+chaque rapport, **une par emplacement de clavier** (`local_kbd_states`, le même
+découpage que l'état des touches) : le rapport d'un autre clavier ne peut ni
+simuler un tap ni terminer une séquence, sauf si deux claviers partagent un
+emplacement (cas déjà limité en amont pour l'état des touches) :
 
 ```
 IDLE ──(tap Scroll Lock seul)──► FIRST_TAP ──(2e appui < 400 ms)──► ARMED
@@ -63,7 +65,8 @@ IDLE ──(tap Scroll Lock seul)──► FIRST_TAP ──(2e appui < 400 ms)�
 Le principe : les touches de la séquence sont **retirées des rapports** jusqu'à
 leur relâchement, au lieu d'avaler des rapports entiers.
 
-- Chaque tap du leader qui arme la séquence est **retenu** : retiré de tous les
+- Chaque tap du leader (y compris un 3ᵉ tap pendant que la séquence est armée,
+  qui relance la fenêtre) est **retenu** : retiré de tous les
   rapports tant qu'il est enfoncé, **même au-delà de la fenêtre**. Scroll Lock
   n'atteint donc jamais le PC (son état n'y est jamais basculé).
 - **Sélecteur** dans la fenêtre → bascule ; le sélecteur est retenu jusqu'à son

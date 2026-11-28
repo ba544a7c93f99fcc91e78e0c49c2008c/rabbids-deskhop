@@ -60,8 +60,9 @@ static int8_t log_last_link = -1;
 static bool peer_link_up(void) {
     /* Written on core1 (heartbeat handler), read here on core0. Snapshot it
        before sampling the clock: a heartbeat landing in between would otherwise
-       make `now - seen` wrap to a huge value and flap the link to "down". A torn
-       64-bit read (two 32-bit loads on the M0+) is caught by the same check. */
+       make `now - seen` wrap to a huge value and flap the link to "down". (A torn
+       64-bit read, two 32-bit loads on the M0+, can still flap it once, and only
+       when a heartbeat lands on a 2^32 us boundary: every ~71 min at worst.) */
     uint64_t seen = global_state.peer_last_seen;
     uint64_t now  = time_us_64();
 
@@ -257,18 +258,34 @@ static void release_held(void) {
 
 /* /abort: drop everything queued (a long delay included) and release keys and
    buttons on both PCs right away, bypassing the queue. */
-static void inject_abort(device_t *state) {
+static bool abort_release_pending;
+
+/* Queue the /abort releases once every queue has room (a full queue would drop
+   them silently); retried from inject_task until done. */
+static void abort_release_try(device_t *state) {
+    if (!abort_release_pending)
+        return;
+    if (queue_is_full(&state->kbd_queue) || queue_is_full(&state->mouse_queue)
+        || queue_get_level(&state->uart_tx_queue) + 2 > UART_QUEUE_LENGTH)
+        return;
+
     hid_keyboard_report_t kbd = {0};
     mouse_report_t mouse      = {.mode = RELATIVE};
-
-    ring_tail      = ring_head;
-    inject_gate_us = 0;
-    clear_held();
 
     queue_kbd_report(&kbd, state);
     queue_mouse_report(&mouse, state);
     queue_packet((uint8_t *)&kbd, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
     queue_packet((uint8_t *)&mouse, MOUSE_REPORT_MSG, MOUSE_REPORT_LENGTH);
+    abort_release_pending = false;
+}
+
+static void inject_abort(device_t *state) {
+    ring_tail      = ring_head;
+    inject_gate_us = 0;
+    clear_held();
+
+    abort_release_pending = true;
+    abort_release_try(state);
 }
 
 /* Called on core1 (set_active_output / handle_output_select_msg). */
@@ -276,12 +293,15 @@ void inject_note_output_switch(void) {
     output_switched = true;
 }
 
-/* An output switch released everything on both PCs: follow, or the next step
-   would press the stale held keys/buttons again. Runs on core0. */
+/* An output switch released the keyboard on both PCs (release_all_keys): forget
+   the held keys/modifiers, or the next step would press them again. Mouse
+   buttons are NOT released by a switch, so held_btn stays (release_all or
+   /abort still release them). Runs on core0. */
 static void sync_output_switch(void) {
     if (output_switched) {
         output_switched = false;
-        clear_held();
+        held_mod = 0;
+        memset(held_keys, 0, sizeof(held_keys));
     }
 }
 
@@ -685,6 +705,7 @@ static void inject_log_task(void) {
 /* Scheduler task: emit queued steps, honoring inter-step spacing and delays. */
 void inject_task(device_t *state) {
     sync_output_switch();
+    abort_release_try(state);
     inject_log_task(); /* presence/switch events are not rate-limited by the step gate */
 
     if (time_us_64() < inject_gate_us)

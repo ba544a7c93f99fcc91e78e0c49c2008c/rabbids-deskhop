@@ -370,6 +370,35 @@ static void test_divergent_key_during_held_tap_passes(void) {
     CHECK(is_empty(&out), "all released");
 }
 
+/* 7e. Extra leader taps while armed never reach the PC. */
+static void test_extra_tap_while_armed_withheld(void) {
+    printf("test_extra_tap_while_armed_withheld\n");
+    leader_cfg_t cfg = cfg_double();
+    leader_state_t s = fresh_state();
+    uint64_t t = MS(100);
+    leader_result_t res;
+    leader_report_t ld = rpt_key(cfg.leader_key), up = rpt_empty();
+
+    fwd(&s, &cfg, ld, t, NULL); t += MS(20);
+    fwd(&s, &cfg, up, t, NULL); t += MS(20);
+    fwd(&s, &cfg, ld, t, NULL); t += MS(20);
+    fwd(&s, &cfg, up, t, NULL); t += MS(20);
+    leader_report_t out = fwd(&s, &cfg, ld, t, &res); t += MS(20); /* 3rd tap */
+    CHECK(res == LEADER_CONSUME && is_empty(&out), "3rd tap withheld");
+    out = fwd(&s, &cfg, up, t, &res); t += MS(1400);
+    CHECK(is_empty(&out) && s.state == LEADER_ARMED, "still armed");
+    out = fwd(&s, &cfg, rpt_key(cfg.select_b), t, &res);
+    CHECK(res == LEADER_SWITCH_B, "3rd tap restarted the window: F2 still switches");
+
+    /* single-tap mode: the 2nd tap is the extra one */
+    cfg.double_tap = false;
+    s = fresh_state();
+    fwd(&s, &cfg, ld, t, NULL); t += MS(20);
+    fwd(&s, &cfg, up, t, NULL); t += MS(20);
+    out = fwd(&s, &cfg, ld, t, &res);
+    CHECK(res == LEADER_CONSUME && is_empty(&out), "single-tap: 2nd tap withheld");
+}
+
 /* 7d. A release arriving in the same report as the leader press still goes out. */
 static void test_release_with_leader_press_forwarded(void) {
     printf("test_release_with_leader_press_forwarded\n");
@@ -443,6 +472,7 @@ int main(void) {
     test_leader_held_past_window_never_leaks();
     test_divergent_key_during_held_tap_passes();
     test_release_with_leader_press_forwarded();
+    test_extra_tap_while_armed_withheld();
     test_leader_with_other_key_no_arm();
     test_selector_when_idle_passes();
 

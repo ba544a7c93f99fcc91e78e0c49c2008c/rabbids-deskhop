@@ -106,8 +106,15 @@ sur le fil. Comme un paquet UART ne transporte que 8 octets utiles, l'identité
   - une fois le buffer complet : validation `magic` + `valid`, forçage des
     terminateurs NUL des chaînes, puis `apply_identity()`.
 
-La transmission est déclenchée par une **capture locale**, jamais par une
-réception → pas de boucle d'écho entre les deux cartes.
+La transmission est déclenchée par une **capture locale** ou par la reprise
+ci-dessous, **jamais par une réception** → pas de boucle d'écho entre les deux
+cartes. Une seule carte est **source** : celle où le clavier est branché, et A
+si les deux cartes en ont un (p. ex. un récepteur de souris sur B qui expose
+aussi une interface clavier). B n'applique alors pas sa propre capture, et A
+ignore ce qu'il reçoit : les deux captures ne se disputent jamais la flash.
+L'enregistrement est figé au début de chaque envoi (pas de mélange de deux
+identités). Une chaîne refusée par le clavier (STALL) reste vide ; toute autre
+erreur de transfert abandonne la capture.
 
 **Reprise** : l'envoi n'a pas d'accusé de réception. Chaque carte met donc une
 empreinte 16 bits de son identité dans son heartbeat (1 Hz, `data16[1]`). La
