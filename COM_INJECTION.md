@@ -201,6 +201,9 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 - Un mot trop long pour son champ (verbe, nombre, accord) rend toute la ligne
   invalide (`err`) au lieu d'être tronqué en une autre commande.
 - Fermer le port (DTR retombe) oublie la ligne à moitié reçue et coupe `/log`.
+- **Routage strict** ([KEY_ROUTING.md](KEY_ROUTING.md)) : une commande qui
+  presserait une touche ou un modificateur réservé au PC qui n'est pas la cible est
+  refusée en entier, sans rien mettre en file : `err pinned: a key or modifier is reserved to the other PC`.
 - Réponses `ok` sans effet : un 7ᵉ `key_down` au-delà de six touches tenues est
   ignoré (limite du rapport HID), et `type` saute les caractères sans touche US
   (tabulation, accents).

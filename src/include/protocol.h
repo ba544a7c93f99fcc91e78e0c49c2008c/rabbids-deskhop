@@ -37,7 +37,6 @@ enum packet_type_e {
     REQUEST_BYTE_MSG     = 24,
     RESPONSE_BYTE_MSG    = 25,
     IDENTITY_SYNC_MSG    = 26,
-    KEY_ROUTING_MSG      = 27,
 };
 
 typedef enum {

@@ -43,6 +43,11 @@ bool route_key_pinned(const route_rules_t *rules, uint8_t output, uint8_t key);
 /* True if anything (key or modifier) is pinned to `output`. */
 bool route_rules_any(const route_rules_t *rules, uint8_t output);
 
+/* Strict routing for reports that don't come from the keyboard (COM
+ * injection): true if a report holding `modifier` and `key` (0 = none) may be
+ * sent to `output`, i.e. none of it is pinned to the other output. */
+bool route_allowed(const route_rules_t *rules, uint8_t output, uint8_t modifier, uint8_t key);
+
 /* Splits a report while the OTHER output (`away`) is not the active one:
  *  - to_away: the keys and modifiers pinned to `away` (Right Ctrl + keypad 1 is
  *    a shortcut on A while B is active);

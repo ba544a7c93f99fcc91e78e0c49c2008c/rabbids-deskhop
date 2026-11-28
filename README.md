@@ -124,7 +124,7 @@ To make use of this feature, first set up the OS for each output in config (sinc
 
 ### Key Routing (keys pinned to one PC)
 
-Some keys can always go to the same PC, whatever the active output. The rules live in [`key_routing.conf`](key_routing.conf), read at build time (an unknown key name stops the build with its line number). By default the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. ```RIGHT CTRL + NUM LOCK``` (the `toggle` rule) turns the rules on or off until the next reboot. See [KEY_ROUTING.md](KEY_ROUTING.md).
+Some keys can always go to the same PC, whatever the active output. The rules live in [`key_routing.conf`](key_routing.conf), read at build time (an unknown key name stops the build with its line number). By default the numeric keypad and Right Ctrl keep going to output A (the PC that drives B through COM injection), as a command zone; the rest of the keyboard, other modifiers included, follows the active output. The routing is strict: a pinned key never reaches the other PC (no runtime on/off, and COM injection refuses pinned keys). See [KEY_ROUTING.md](KEY_ROUTING.md).
 
 ### Gaming Mode
 
@@ -247,7 +247,6 @@ _Usage_:
 - ```Right CTRL + Right ALT``` - Toggle slower mouse mode
 - ```Right CTRL + K``` - Lock/Unlock mouse desktop switching
 - ```Right CTRL + L``` - Lock both outputs at once (set output OS before, see shortcuts below)
-- ```Right CTRL + Num Lock``` - Key routing rules on/off (default: keypad and Right Ctrl always to output A; see [KEY_ROUTING.md](KEY_ROUTING.md))
 - ~~```Left Shift```~~ ```Left CTRL + Right Shift + G``` - Toggle gaming mode (lock to screen, act as standard mouse)
 - ```Left CTRL + Right Shift + S``` - Enable screensaver
 - ```Left CTRL + Right Shift + X``` - Disable screensaver

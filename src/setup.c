@@ -242,7 +242,6 @@ void initial_setup(device_t *state) {
 
     /* Apply the configured default for gaming mode (relative mode + switching lock) */
     state->gaming_mode = state->config.gaming_mode_default;
-    state->routing_enabled = KEY_ROUTING_ENABLED;
 
     /* Reset RP2040 Core 1; launch it after all shared state is initialized. */
     multicore_reset_core1();

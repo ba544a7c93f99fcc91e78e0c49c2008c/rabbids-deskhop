@@ -4,6 +4,15 @@ Certaines touches vont **toujours au même PC**, quelle que soit la sortie activ
 Les règles sont dans le fichier [`key_routing.conf`](key_routing.conf), à la
 racine du dépôt, lu **à la compilation**.
 
+Le routage est **strict** : une touche (ou un modificateur) réservée à un PC
+n'atteint **jamais** l'autre PC.
+
+- Il n'y a aucun moyen de couper les règles pendant l'utilisation : pas de
+  raccourci, pas d'état « désactivé ». Pour changer les règles, on modifie le
+  fichier et on recompile.
+- L'injection COM refuse une commande qui presserait une touche ou un
+  modificateur réservé à l'autre PC (voir plus bas).
+
 Par défaut, la droite du clavier est une **zone de commande pour le PC A**, qui
 pilote le PC B par l'injection sur port COM (voir
 [COM_INJECTION.md](COM_INJECTION.md)) : **le pavé numérique et Ctrl droit vont
@@ -27,15 +36,13 @@ par défaut) vont à B même quand A est actif.
 
 ```ini
 # key_routing.conf
-enabled: on                    # règles actives au démarrage (on / off)
 to_a: keypad right_ctrl        # toujours vers A, même quand B est actif
 to_b:                          # toujours vers B, même quand A est actif
-toggle: right_ctrl+num_lock    # raccourci qui active / coupe les règles (ou none)
 ```
 
 - **Une ligne = `règle: valeurs`**, valeurs séparées par des espaces ; `#` commence
-  un commentaire. Les quatre règles sont facultatives (par défaut : `enabled: on`,
-  listes vides, pas de raccourci).
+  un commentaire. Les deux règles sont facultatives (liste vide par défaut). Le
+  fichier est en UTF-8 (un BOM et des fins de ligne Windows sont acceptés).
 - **Noms de touches** : `a`..`z`, `0`..`9`, `f1`..`f24`, `enter`, `esc`, `space`,
   `tab`, `backspace`, `insert`, `delete`, `home`, `end`, `page_up`, `page_down`,
   `up`, `down`, `left`, `right`, `print_screen`, `scroll_lock`, `pause`,
@@ -50,17 +57,16 @@ toggle: right_ctrl+num_lock    # raccourci qui active / coupe les règles (ou no
   Entrée principale, les flèches et la touche `< >` n'en font pas partie.
 - **Modificateurs** : `left_ctrl`, `right_ctrl`, `left_shift`, `right_shift`,
   `left_alt`, `right_alt` (= `altgr`), `left_gui`, `right_gui` (touches Windows).
-- **`toggle`** : des modificateurs et **une** touche joints par `+`
-  (`right_ctrl+num_lock`), ou `none`.
 
 **Contrôles à la compilation** (`misc/key_routing/gen_key_routing.py`, lancé par
-CMake) : un nom inconnu, une touche dans les deux listes, une règle en double ou
-un raccourci sans touche **arrêtent la compilation** avec le fichier et le numéro
-de ligne :
+CMake) : un nom inconnu, une touche dans les deux listes, une règle en double, une
+règle `enabled` ou `toggle` (le routage strict n'en a pas) ou un fichier qui
+n'est pas en UTF-8 **arrêtent la compilation** avec le fichier et le numéro de
+ligne :
 
 ```
 CMake Error at misc/key_routing/KeyRouting.cmake:17 (message):
-  Key routing rules: key_routing.conf:2: unknown key 'foo' (see the list at the top of key_routing.conf)
+  Key routing rules (1): /…/key_routing.conf:2: unknown key 'foo' (see the list at the top of key_routing.conf)
 ```
 
 Modifier `key_routing.conf` relance la génération au build suivant. Un autre
@@ -82,28 +88,32 @@ Un modificateur suit sa règle comme une touche :
   réservée : la partie gauche ne presse jamais rien sur l'autre PC. Maj + Pavé 1
   envoie donc Pavé 1 seul à A.
 
-## Activer ou couper les règles
+## Injection COM
 
-`enabled` choisit l'état au démarrage. Le raccourci **`toggle`** (Ctrl droit +
-Verr Num par défaut) active ou coupe les règles pendant l'utilisation, et la LED
-de la carte clignote. Ce choix n'est pas enregistré : au redémarrage, la carte
-revient à `enabled`. Ce n'est pas dans la page de configuration web, pour ne pas
-changer le format de la configuration en flash (un changement de version
-remettrait tous les réglages à leurs valeurs par défaut).
+Les commandes injectées par le port COM (voir [COM_INJECTION.md](COM_INJECTION.md))
+suivent les mêmes règles. Avant de mettre une commande en file, la carte
+vérifie chaque touche et chaque modificateur qu'elle presserait (`type`, `key`,
+`shortcut`, `key_down`, `key_up`, et les modificateurs de `click`, `drag`,
+`scroll`) contre la cible (`target local` ou `remote`). Si l'un d'eux est réservé
+à l'autre PC, **toute** la commande est refusée :
 
-Le raccourci est reconnu par la carte où le clavier est branché, qui transmet le
-nouvel état à l'autre carte : les deux cartes appliquent toujours le même
-réglage. Si une seule carte redémarre, elle repart sur `enabled` ; appuyer deux
-fois sur le raccourci réaligne les deux cartes.
+```
+err pinned: a key or modifier is reserved to the other PC
+```
 
-Le raccourci est capturé par la carte et n'arrive à aucun des deux PC (Verr Num
-n'est pas basculé). Il agit une fois par appui : tant que sa touche reste
-enfoncée, elle est retenue, et une touche réservée tapée entre-temps passe
-normalement sans rebasculer le réglage. Verr Num seul fonctionne normalement.
+Rien n'est mis en file, donc rien ne reste à moitié appuyé. Les déplacements et
+boutons de souris ne sont pas concernés.
 
-Les raccourcis de la carte qui utilisent Ctrl droit (Ctrl droit + K, Ctrl droit +
-L, Ctrl droit + Alt droit) fonctionnent toujours : la carte les reconnaît avant
-de répartir les touches.
+Avec les règles par défaut, l'injection ne peut de toute façon produire ni
+touche du pavé ni Ctrl droit (ses noms de touches ne les couvrent pas) : la
+vérification compte quand on réserve d'autres touches, des lettres ou des
+modificateurs de gauche par exemple.
+
+## Raccourcis de la carte
+
+Les raccourcis de la carte (Ctrl droit + K, Ctrl droit + L, Ctrl droit + Alt
+droit, la touche leader et ses sélecteurs) sont reconnus avant la répartition :
+ils agissent sur la carte et n'envoient pas leurs touches à l'autre PC.
 
 ## Fonctionnement technique
 
@@ -112,8 +122,8 @@ masques de modificateurs (`key_routing_config.h`, généré dans le dossier de
 build). `send_key()` (`src/keyboard.c`) part de l'état combiné des claviers
 branchés sur la carte.
 
-- **Rien n'est réservé à la sortie inactive**, ou règles coupées : le rapport
-  entier part vers la sortie active, comme dans DeskHop d'origine.
+- **Rien n'est réservé à la sortie inactive** : le rapport entier part vers la
+  sortie active, comme dans DeskHop d'origine.
 - **Sinon** : `route_step()` (`src/key_routing.c`) coupe le rapport en deux et ne
   renvoie à chaque PC sa part que si elle a changé :
   - la part de la sortie inactive (ses touches réservées) part si l'une de ces
@@ -152,6 +162,9 @@ Au changement de sortie, les deux cartes relâchent toutes les touches
 - **Touches de la carte** : la touche leader et les sélecteurs (Arrêt défil, F1,
   F2, F3 par défaut) et les raccourcis de la carte sont reconnus avant le
   routage ; les réserver à un PC ne change pas leur rôle.
+- **Mêmes règles sur les deux cartes** : chaque carte applique les règles avec
+  lesquelles elle a été compilée. Flasher les deux cartes depuis le même
+  `key_routing.conf`.
 
 ## Tests
 
@@ -160,11 +173,12 @@ Au changement de sortie, les deux cartes relâchent toutes les touches
 - `tests/test_key_routing.c` (compilé sur la machine hôte, avec l'en-tête généré
   depuis le vrai `key_routing.conf`) vérifie que les règles par défaut donnent
   exactement le pavé + Ctrl droit vers A, la répartition des touches et des
-  modificateurs, des règles vers B, et des séquences de routage : appui puis
+  modificateurs, des règles vers B, la vérification des commandes injectées
+  (`route_allowed`), et des séquences de routage : appui puis
   relâchement, frappe sur le PC actif, Ctrl droit tenu autour d'une touche du
   pavé, PC actif mis à jour seulement quand sa part change, changement de sortie.
 - `tests/test_key_routing_gen.sh` vérifie le générateur : fichiers valides, et
-  messages d'erreur avec le numéro de ligne.
+  messages d'erreur avec le numéro de ligne, refus de `enabled` et `toggle`.
 
 ## Fichiers
 
@@ -173,10 +187,9 @@ Au changement de sortie, les deux cartes relâchent toutes les touches
 | `key_routing.conf` | Les règles (à modifier) |
 | `misc/key_routing/gen_key_routing.py` | Lecture et contrôle des règles, génération de `key_routing_config.h` |
 | `misc/key_routing/KeyRouting.cmake` | Lance le générateur à la configuration ; option `DH_KEY_ROUTING` |
-| `src/key_routing.c`, `src/include/key_routing.h` | Fonctions pures : touche réservée, répartition d'un rapport, envoi à chaque PC ou non |
-| `src/keyboard.c` | `send_key()` : routage des deux parts ; `combine_kbd_states_for_pc()` ; raccourci `toggle` et son verrou |
-| `src/handlers.c` | `key_routing_hotkey_handler` (bascule, relâche l'autre PC, prévient l'autre carte), `handle_key_routing_msg`, rapport reçu combiné avec la part locale |
-| `src/include/protocol.h`, `src/uart.c` | Message `KEY_ROUTING_MSG` (synchronisation du réglage) |
+| `src/key_routing.c`, `src/include/key_routing.h` | Fonctions pures : touche réservée, répartition d'un rapport, envoi à chaque PC ou non, `route_allowed` |
+| `src/keyboard.c` | `send_key()` : routage des deux parts ; `combine_kbd_states_for_pc()` ; `key_routing_rules()` |
+| `src/handlers.c` | Rapport reçu par l'UART combiné avec la part locale |
+| `src/inject_exec.c` | Refus des commandes injectées qui presseraient une touche réservée à l'autre PC |
 | `src/usb.c` | `GET_REPORT` du PC : même part que les rapports envoyés |
-| `src/include/structs.h` | `routing_enabled`, `route`, verrou du raccourci dans `device_t` |
-| `src/setup.c` | État au démarrage (`KEY_ROUTING_ENABLED`) |
+| `src/include/structs.h` | `route` (ce qui a été envoyé à chaque PC) dans `device_t` |

@@ -82,17 +82,6 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     send_value(state->switch_lock, SWITCH_LOCK_MSG);
 }
 
-/* This key combo turns the key routing rules (key_routing.conf) on or off, on
-   both boards: the receiving board needs the same setting to keep only its own
-   share of its local keyboards (see combine_kbd_states_for_pc). */
-void key_routing_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
-    key_routing_release_away(state);
-
-    state->routing_enabled ^= 1;
-    route_state_reset(&state->route);
-    send_value(state->routing_enabled, KEY_ROUTING_MSG);
-}
-
 /* This key combo toggles gaming mode */
 void toggle_gaming_mode_handler(device_t *state, hid_keyboard_report_t *report) {
     state->gaming_mode ^= 1;
@@ -261,19 +250,6 @@ void handle_set_report_msg(uart_packet_t *packet, device_t *state) {
 }
 
 /* Process request to block mouse from switching, update internal state */
-/* The other board toggled the key routing rules */
-void handle_key_routing_msg(uart_packet_t *packet, device_t *state) {
-    bool enable = packet->data[0] ? true : false;
-
-    /* Same as the hotkey: a pinned key this board's keyboard holds on the other
-       PC is released there. */
-    if (!enable)
-        key_routing_release_away(state);
-
-    state->routing_enabled = enable;
-    route_state_reset(&state->route);
-}
-
 void handle_switch_lock_msg(uart_packet_t *packet, device_t *state) {
     state->switch_lock = packet->data[0];
 }

@@ -305,6 +305,51 @@ static void sync_output_switch(void) {
     }
 }
 
+/* The PC the current target designates. */
+static uint8_t target_output(void) {
+    return cur_target == INJECT_TARGET_LOCAL ? global_state.board_role
+                                             : (global_state.board_role == OUTPUT_A ? OUTPUT_B : OUTPUT_A);
+}
+
+/* Strict key routing (key_routing.conf): a command that would press a key or a
+   modifier reserved to the other PC is refused whole, before anything is
+   queued. Mouse moves and buttons aren't routed; their modifiers are. */
+static bool cmd_respects_routing(const inject_cmd_t *c) {
+    const route_rules_t *rules = key_routing_rules();
+    uint8_t out = target_output();
+
+    switch (c->kind) {
+        case INJ_TYPE:
+            for (const char *p = c->text; *p; p++) {
+                uint8_t kc;
+                bool shift;
+                if (inject_ascii_to_hid(*p, &kc, &shift)
+                    && !route_allowed(rules, out, shift ? INJECT_MOD_SHIFT : 0, kc))
+                    return false;
+            }
+            return true;
+
+        case INJ_KEY:
+        case INJ_KEY_DOWN:
+        case INJ_KEY_UP:
+            return route_allowed(rules, out, c->modifier, c->keycode);
+
+        case INJ_SHORTCUT:
+            for (uint8_t i = 0; i < c->nchords; i++)
+                if (!route_allowed(rules, out, c->chords[i].modifier, c->chords[i].keycode))
+                    return false;
+            return true;
+
+        case INJ_CLICK:
+        case INJ_DRAG:
+        case INJ_SCROLL:
+            return route_allowed(rules, out, c->modifier, 0);
+
+        default:
+            return true;
+    }
+}
+
 /* Expand a parsed command into low-level steps. Returns false on a parse error. */
 static bool inject_exec_cmd(const inject_cmd_t *c) {
     switch (c->kind) {
@@ -448,7 +493,8 @@ static void meta_help(uint8_t itf) {
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
         "control: /help /contract /status /version /log on|off /abort\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
-        "  'ok' = queued (poll /status for drain). /log on streams events:\r\n"
+        "  'ok' = queued (poll /status for drain). 'err pinned' = a key reserved\r\n"
+        "  to the other PC (key_routing.conf). /log on streams events:\r\n"
         "  evt switch output=a|b | evt pc port=a|b state=up|down | evt kbd|mouse|link state=..\r\n");
 }
 
@@ -577,6 +623,11 @@ static void inject_handle_line(uint8_t itf) {
     bool ok;
     if (cmd.kind == INJ_ERROR) {
         ok = false;
+    } else if (!cmd_respects_routing(&cmd)) {
+        tud_cdc_n_write_str(itf, "err pinned: a key or modifier is reserved to the other PC\r\n");
+        tud_cdc_n_write_flush(itf);
+        linelen = 0;
+        return;
     } else if (ring_free() < INJECT_MAX_STEPS_PER_LINE) {
         ok = false; /* backpressure: queue too full to admit atomically */
         dropped_lines++;

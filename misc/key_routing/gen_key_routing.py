@@ -86,20 +86,16 @@ def parse(text):
             raise ConfError(lineno, f"expected 'rule: values', got '{line}'")
         key, value = (part.strip() for part in line.split(":", 1))
         key = key.lower()
-        if key not in ("enabled", "to_a", "to_b", "toggle"):
-            raise ConfError(lineno, f"unknown rule '{key}' (enabled, to_a, to_b, toggle)")
+        if key in ("enabled", "toggle"):
+            raise ConfError(lineno, f"'{key}' is not supported: the routing is strict, the rules "
+                                    "always apply (no on/off, no toggle hotkey)")
+        if key not in ("to_a", "to_b"):
+            raise ConfError(lineno, f"unknown rule '{key}' (to_a, to_b)")
         if key in rules:
             raise ConfError(lineno, f"rule '{key}' given twice (first on line {rules[key][0]})")
         rules[key] = (lineno, value)
 
-    out = {"enabled": True, "keys": {"a": set(), "b": set()}, "mods": {"a": 0, "b": 0},
-           "toggle_mod": 0, "toggle_key": 0}
-
-    if "enabled" in rules:
-        lineno, value = rules["enabled"]
-        if value.lower() not in ("on", "off"):
-            raise ConfError(lineno, f"enabled must be 'on' or 'off', got '{value}'")
-        out["enabled"] = value.lower() == "on"
+    out = {"keys": {"a": set(), "b": set()}, "mods": {"a": 0, "b": 0}}
 
     lines = {}
     for side in ("a", "b"):
@@ -117,23 +113,6 @@ def parse(text):
         what += [n for n, m in MODIFIERS.items() if both_mods & m and "win" not in n and n != "altgr"]
         raise ConfError(lines["b"], f"in both to_a and to_b: {', '.join(what)}")
 
-    if "toggle" in rules:
-        lineno, value = rules["toggle"]
-        if value.lower() != "none":
-            parts = [p for p in value.split("+") if p]
-            if not parts or " " in value.strip():
-                raise ConfError(lineno, f"toggle must be keys joined by '+', got '{value}'")
-            keys = set()
-            for name in parts:
-                k, m = parse_key(name, lineno)
-                if len(k) > 1:
-                    raise ConfError(lineno, f"toggle: '{name}' is a group, give one key")
-                keys |= k
-                out["toggle_mod"] |= m
-            if len(keys) != 1:
-                raise ConfError(lineno, "toggle needs exactly one non-modifier key (e.g. right_ctrl+num_lock)")
-            out["toggle_key"] = keys.pop()
-
     return out
 
 
@@ -148,13 +127,10 @@ def render(conf, source):
     return f"""/* Generated from {source} by misc/key_routing/gen_key_routing.py. Do not edit. */
 #pragma once
 
-#define KEY_ROUTING_ENABLED    {1 if conf["enabled"] else 0}
 #define KEY_ROUTING_KEYS_A     {bitmap(conf["keys"]["a"])}
 #define KEY_ROUTING_KEYS_B     {bitmap(conf["keys"]["b"])}
 #define KEY_ROUTING_MODS_A     0x{conf["mods"]["a"]:02X}
 #define KEY_ROUTING_MODS_B     0x{conf["mods"]["b"]:02X}
-#define KEY_ROUTING_TOGGLE_MOD 0x{conf["toggle_mod"]:02X}
-#define KEY_ROUTING_TOGGLE_KEY 0x{conf["toggle_key"]:02X} /* 0 = no toggle hotkey */
 """
 
 
@@ -163,10 +139,13 @@ def main():
         sys.exit("usage: gen_key_routing.py <key_routing.conf> <output.h>")
     src, dst = sys.argv[1], sys.argv[2]
     try:
-        with open(src, encoding="utf-8") as f:
+        # utf-8-sig: a BOM left by an editor is not part of the first rule name
+        with open(src, encoding="utf-8-sig") as f:
             conf = parse(f.read())
     except ConfError as e:
         sys.exit(f"{src}:{e.line}: {e}")
+    except UnicodeDecodeError as e:
+        sys.exit(f"{src}: not UTF-8 (byte 0x{e.object[e.start]:02X} at offset {e.start}); save it as UTF-8")
     except OSError as e:
         sys.exit(f"{src}: {e.strerror}")
 
@@ -182,8 +161,7 @@ def main():
         f.write(text)
     a, b = conf["keys"], conf["mods"]
     print(f"key routing: to_a {len(a['a'])} keys mods 0x{b['a']:02X}, "
-          f"to_b {len(a['b'])} keys mods 0x{b['b']:02X}, "
-          f"{'on' if conf['enabled'] else 'off'} at boot", file=sys.stderr)
+          f"to_b {len(a['b'])} keys mods 0x{b['b']:02X} (strict)", file=sys.stderr)
 
 
 if __name__ == "__main__":

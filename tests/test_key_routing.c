@@ -311,15 +311,12 @@ static void test_route_b_only_on_change(void) {
 /* The default file gives exactly the old fixed behaviour. */
 static void test_default_rules(void) {
     printf("default rules (key_routing.conf)\n");
-    CHECK(KEY_ROUTING_ENABLED == 1, "on at boot");
     CHECK(KEY_ROUTING_MODS_A == MOD_RCTRL && KEY_ROUTING_MODS_B == 0, "Right Ctrl to A only");
     CHECK(!route_rules_any(&rules, OUT_B), "nothing pinned to B");
     int n = 0;
     for (int k = 0; k < 256; k++)
         n += route_key_pinned(&rules, OUT_A, (uint8_t)k);
     CHECK(n == 20, "20 keys pinned to A (17 keypad keys + keypad = , and AS/400 =)");
-    CHECK(KEY_ROUTING_TOGGLE_MOD == MOD_RCTRL && KEY_ROUTING_TOGGLE_KEY == KP_NUM_LOCK,
-          "toggle = Right Ctrl + Num Lock");
 }
 
 static void pin(route_rules_t *r, uint8_t output, uint8_t key) {
@@ -348,8 +345,51 @@ static void test_rules_to_b(void) {
     CHECK(!route_rules_any(&r, 2) && !route_key_pinned(&r, 2, 0x68), "out-of-range output pins nothing");
 }
 
+/* Strict guard for injected reports (COM injection). */
+static void test_route_allowed(void) {
+    printf("route_allowed (injection guard)\n");
+    /* default rules: keypad + Right Ctrl reserved to A */
+    CHECK(route_allowed(&rules, OUT_A, MOD_RCTRL, KP_1), "Right Ctrl + KP1 may reach A");
+    CHECK(!route_allowed(&rules, OUT_B, 0, KP_1), "KP1 may not reach B");
+    CHECK(!route_allowed(&rules, OUT_B, MOD_RCTRL, 0), "Right Ctrl may not reach B");
+    CHECK(!route_allowed(&rules, OUT_B, MOD_RCTRL | MOD_LSHIFT, K_A), "Right Ctrl in a chord blocks it");
+    CHECK(route_allowed(&rules, OUT_B, MOD_LCTRL | MOD_LSHIFT, K_A), "left modifiers + letter reach B");
+    CHECK(route_allowed(&rules, OUT_B, 0, 0), "an empty report (release) is always allowed");
+    CHECK(!route_allowed(&rules, 2, 0, K_A), "invalid output refused");
+
+    route_rules_t r;
+    memset(&r, 0, sizeof r);
+    pin(&r, OUT_B, 0x68); /* F13 reserved to B */
+    CHECK(!route_allowed(&r, OUT_A, 0, 0x68), "F13 reserved to B may not reach A");
+    CHECK(route_allowed(&r, OUT_B, 0, 0x68), "F13 may reach B");
+}
+
+/* Keys pinned to B, sequence with A active (away = B). */
+static void test_route_step_to_b(void) {
+    printf("route_step with keys pinned to B\n");
+    route_rules_t r;
+    memset(&r, 0, sizeof r);
+    pin(&r, OUT_B, 0x68);
+    route_state_t st;
+    route_state_reset(&st);
+    route_report_t to_away, rest;
+    bool sa, sr;
+
+    route_report_t f13 = rpt(0, 0x68, 0, 0), a = rpt(0, K_A, 0, 0), empty = rpt(0, 0, 0, 0);
+    route_step(&f13, &r, OUT_B, &st, &to_away, &rest, &sa, &sr);
+    CHECK(sa && same(&to_away, &f13), "F13 down reaches B");
+    CHECK(sr && same(&rest, &empty), "A gets its (empty) first report");
+    route_step(&a, &r, OUT_B, &st, &to_away, &rest, &sa, &sr);
+    CHECK(sa && same(&to_away, &empty), "F13 up: B gets the release");
+    CHECK(sr && same(&rest, &a), "'a' reaches A");
+    route_step(&empty, &r, OUT_B, &st, &to_away, &rest, &sa, &sr);
+    CHECK(!sa && sr, "typing on A sends nothing more to B");
+}
+
 int main(void) {
     test_default_rules();
+    test_route_allowed();
+    test_route_step_to_b();
     test_rules_to_b();
     test_keypad_membership();
     test_plain_typing_untouched();

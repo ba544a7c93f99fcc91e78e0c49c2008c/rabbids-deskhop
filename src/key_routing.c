@@ -30,6 +30,16 @@ bool route_rules_any(const route_rules_t *rules, uint8_t output) {
     return false;
 }
 
+bool route_allowed(const route_rules_t *rules, uint8_t output, uint8_t modifier, uint8_t key) {
+    if (output > 1)
+        return false;
+
+    uint8_t other = output == 0 ? 1 : 0;
+    if (modifier & rules->mods[other])
+        return false;
+    return key == 0 || !route_key_pinned(rules, other, key);
+}
+
 void route_split(const route_report_t *in, const route_rules_t *rules, uint8_t away,
                  route_report_t *to_away, route_report_t *rest) {
     route_report_t p = {0}, r = {0};

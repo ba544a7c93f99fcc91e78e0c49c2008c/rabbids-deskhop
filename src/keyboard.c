@@ -41,14 +41,6 @@ hotkey_combo_t hotkeys[] = {
      .acknowledge    = true,
      .action_handler = &screenlock_hotkey_handler},
 
-#if KEY_ROUTING_TOGGLE_KEY
-    /* Key routing rules on / off (key_routing.conf `toggle`, not persisted, see KEY_ROUTING.md) */
-    {.modifier       = KEY_ROUTING_TOGGLE_MOD,
-     .keys           = {KEY_ROUTING_TOGGLE_KEY},
-     .key_count      = 1,
-     .acknowledge    = true,
-     .action_handler = &key_routing_hotkey_handler},
-#endif
 
     /* Toggle gaming mode */
     {.modifier       = KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTSHIFT,
@@ -126,18 +118,6 @@ bool key_in_report(uint8_t key, const hid_keyboard_report_t *report) {
     }
 
     return false;
-}
-
-/* Removes a key from the report, keeping the remaining keys packed */
-static void remove_key(hid_keyboard_report_t *report, uint8_t key) {
-    int n = 0;
-
-    for (int i = 0; i < KEYS_IN_USB_REPORT; i++)
-        if (report->keycode[i] != key)
-            report->keycode[n++] = report->keycode[i];
-
-    while (n < KEYS_IN_USB_REPORT)
-        report->keycode[n++] = 0;
 }
 
 /* Check if the current report matches a specific hotkey passed on */
@@ -376,9 +356,14 @@ static uint8_t away_output(device_t *state) {
     return state->active_output == OUTPUT_A ? OUTPUT_B : OUTPUT_A;
 }
 
-/* True while the keyboard is split: some keys are pinned to the inactive PC. */
+const route_rules_t *key_routing_rules(void) {
+    return &key_rules;
+}
+
+/* True while the keyboard is split: some keys are pinned to the inactive PC.
+   Strict: no runtime switch, the rules always apply. */
 static bool route_split_active(device_t *state) {
-    return state->routing_enabled && route_rules_any(&key_rules, away_output(state));
+    return route_rules_any(&key_rules, away_output(state));
 }
 
 /* Split the local keyboards between the two PCs (see KEY_ROUTING.md). */
@@ -418,16 +403,6 @@ static void deliver_share(const route_report_t *share, uint8_t output, device_t 
         add_remote_kbd_state(state, &report);
 
     route_kbd_report(&report, output, state);
-}
-
-/* Turning the rules off while a pinned key is held on the inactive PC: release
-   it there, or it sticks. */
-void key_routing_release_away(device_t *state) {
-    if (!state->routing_enabled || !state->route.away_down)
-        return;
-
-    hid_keyboard_report_t empty_report = {0};
-    route_kbd_report(&empty_report, away_output(state), state);
 }
 
 /* Split keyboard: pinned keys go to the inactive PC, everything else to the
@@ -505,17 +480,6 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
     extract_kbd_data(raw_report, length, itf, iface, &new_report);
 
-    /* The routing toggle (Right Ctrl + Num Lock by default) fires once per
-       press: until its key is released, it is withheld from every report, so a
-       pinned key pressed meanwhile neither re-fires the toggle (and gets
-       swallowed) nor sends a late toggle key to a PC. */
-    if (state->routing_toggle_latched && itf == state->routing_toggle_itf) {
-        if (key_in_report(KEY_ROUTING_TOGGLE_KEY, &new_report))
-            remove_key(&new_report, KEY_ROUTING_TOGGLE_KEY);
-        else
-            state->routing_toggle_latched = false;
-    }
-
     /* Output-switching leader sequence (tap the leader key, then a selector).
        It strips the leader and selector from the report until they are
        released, so they never reach a PC (no phantom key), while every other
@@ -544,16 +508,6 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
         /* Execute the corresponding handler */
         hotkey->action_handler(state, &new_report);
-
-        /* Routing toggle: latch its key on this interface until it is released,
-           and drop it from the stored state right away, so no combined report
-           (e.g. one built for injected keys) carries it to a PC. */
-        if (hotkey->action_handler == (action_handler_t)&key_routing_hotkey_handler
-            && itf < MAX_DEVICES) {
-            state->routing_toggle_latched = true;
-            state->routing_toggle_itf     = itf;
-            remove_key(&state->local_kbd_states[itf], KEY_ROUTING_TOGGLE_KEY);
-        }
 
         /* And pass the key to the output PC if configured to do so. */
         if (!hotkey->pass_to_os)
