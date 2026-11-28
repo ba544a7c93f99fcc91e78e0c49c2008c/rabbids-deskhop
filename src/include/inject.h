@@ -28,6 +28,7 @@
 #define INJECT_COORD_MAX  32767
 #define INJECT_ABS_MAX    32767    /* absolute moveto range is 0..INJECT_ABS_MAX */
 #define INJECT_SCROLL_MAX 127      /* wheel field is int8 */
+#define INJECT_DELAY_MAX_MS 60000  /* longest single `delay` (chain several for more) */
 
 /* HID modifier bitmask (USB HID keyboard page), shared with the executor so the
    bit values are defined in exactly one place. */

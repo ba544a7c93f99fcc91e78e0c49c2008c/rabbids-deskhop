@@ -158,6 +158,11 @@ static const char *skip_spaces(const char *p) {
     return p;
 }
 
+/* Set when a token didn't fit its buffer. A cut token could parse into
+   something else ("release_all_now" -> "release_all", "000000000005" -> 0), so
+   inject_parse_line turns the whole line into an error. Reset per line. */
+static bool token_overflow;
+
 /* Copy the next whitespace-delimited token into buf (NUL-terminated, bounded);
    returns the position just after the token. */
 static const char *next_token(const char *p, char *buf, size_t buflen) {
@@ -166,6 +171,8 @@ static const char *next_token(const char *p, char *buf, size_t buflen) {
     while (*p && *p != ' ' && *p != '\t') {
         if (i + 1 < buflen)
             buf[i++] = *p;
+        else
+            token_overflow = true;
         p++;
     }
     buf[i] = '\0';
@@ -277,7 +284,18 @@ static bool parse_mouse_opts(const char *rest, uint8_t *button, uint8_t *count,
     }
 }
 
+static void parse_line(const char *line, inject_cmd_t *cmd);
+
 void inject_parse_line(const char *line, inject_cmd_t *cmd) {
+    token_overflow = false;
+    parse_line(line, cmd);
+    if (token_overflow) {
+        memset(cmd, 0, sizeof(*cmd));
+        cmd->kind = INJ_ERROR;
+    }
+}
+
+static void parse_line(const char *line, inject_cmd_t *cmd) {
     memset(cmd, 0, sizeof(*cmd));
 
     const char *p = skip_spaces(line);
@@ -446,7 +464,9 @@ void inject_parse_line(const char *line, inject_cmd_t *cmd) {
         char tok[12];
         next_token(rest, tok, sizeof(tok));
         long ms;
-        if (parse_int(tok, &ms) && ms >= 0) { cmd->ms = (uint32_t)ms; cmd->kind = INJ_DELAY; }
+        /* Capped: a typo (5000000) would otherwise freeze the queue for hours
+           with keys or buttons possibly held (see also /abort). */
+        if (parse_int(tok, &ms) && ms >= 0 && ms <= INJECT_DELAY_MAX_MS) { cmd->ms = (uint32_t)ms; cmd->kind = INJ_DELAY; }
         else cmd->kind = INJ_ERROR;
         return;
     }

@@ -235,6 +235,9 @@ void handle_output_select_msg(uart_packet_t *packet, device_t *state) {
     state->active_output = packet->data[0];
     if (state->tud_connected)
         release_all_keys(state);
+#ifdef DH_INJECT
+    inject_note_output_switch();
+#endif
 
     restore_leds(state);
 }
@@ -452,4 +455,7 @@ void set_active_output(device_t *state, uint8_t new_output) {
     /* If we were holding a key down and drag the mouse to another screen, the key gets stuck.
        Changing outputs = no more keypresses on the previous system. */
     release_all_keys(state);
+#ifdef DH_INJECT
+    inject_note_output_switch(); /* both PCs got released: injector follows */
+#endif
 }

@@ -29,6 +29,12 @@
 #error "DH_INJECT and DH_DEBUG_CDC_FLASH both define tud_cdc_rx_cb; enable only one"
 #endif
 
+/* DH_DEBUG prints debug text on the same CDC port, from both cores: it would
+   interleave with the line protocol (replies, evt lines) and corrupt it. */
+#ifdef DH_DEBUG
+#error "DH_INJECT and DH_DEBUG share the CDC port; enable only one"
+#endif
+
 #include "inject.h"
 
 #include <stdio.h>
@@ -52,10 +58,20 @@ static int8_t log_last_kbd = -1, log_last_mouse = -1;
 static int8_t log_last_link = -1;
 
 static bool peer_link_up(void) {
-    /* peer_last_seen == 0 means no heartbeat has ever arrived; don't let the
+    /* Written on core1 (heartbeat handler), read here on core0. Snapshot it
+       before sampling the clock: a heartbeat landing in between would otherwise
+       make `now - seen` wrap to a huge value and flap the link to "down". A torn
+       64-bit read (two 32-bit loads on the M0+) is caught by the same check. */
+    uint64_t seen = global_state.peer_last_seen;
+    uint64_t now  = time_us_64();
+
+    /* seen == 0 means no heartbeat has ever arrived; don't let the
        zero-initialized value read as a fresh heartbeat during early uptime. */
-    return global_state.peer_last_seen != 0
-        && (time_us_64() - global_state.peer_last_seen) < PEER_LINK_TIMEOUT_US;
+    if (seen == 0)
+        return false;
+    if (seen > now)
+        return true; /* raced with a fresh heartbeat (or torn read): treat as fresh */
+    return (now - seen) < PEER_LINK_TIMEOUT_US;
 }
 
 /* PC presence on a given output as a tri-state: our own side is known directly,
@@ -114,6 +130,11 @@ static uint8_t  cur_target = INJECT_TARGET_REMOTE;
 
 static char     linebuf[INJECT_LINEBUF];
 static uint16_t linelen;
+static bool     line_overflow; /* true once a line exceeded the buffer */
+
+/* Set on core1 when the output switches (both PCs then get an all-released
+   report from release_all_keys), consumed on core0 by the injector. */
+static volatile bool output_switched;
 
 /* Keyboard keys/modifiers and mouse buttons currently held across sequence
    steps (expansion-time baseline). Emitted reports are absolute, so the host
@@ -214,6 +235,56 @@ static void mods_release(uint8_t mods) {
         emit_kbd(held_mod, held_keys);
 }
 
+static bool held_keys_any(void) {
+    for (int i = 0; i < 6; i++)
+        if (held_keys[i])
+            return true;
+    return false;
+}
+
+static void clear_held(void) {
+    held_mod = 0;
+    held_btn = 0;
+    memset(held_keys, 0, sizeof(held_keys));
+}
+
+/* Queue an all-released keyboard and mouse report for the current target. */
+static void release_held(void) {
+    clear_held();
+    emit_kbd(0, held_keys);           /* release all keys */
+    push_mouse(RELATIVE, 0, 0, 0, 0); /* release all mouse buttons */
+}
+
+/* /abort: drop everything queued (a long delay included) and release keys and
+   buttons on both PCs right away, bypassing the queue. */
+static void inject_abort(device_t *state) {
+    hid_keyboard_report_t kbd = {0};
+    mouse_report_t mouse      = {.mode = RELATIVE};
+
+    ring_tail      = ring_head;
+    inject_gate_us = 0;
+    clear_held();
+
+    queue_kbd_report(&kbd, state);
+    queue_mouse_report(&mouse, state);
+    queue_packet((uint8_t *)&kbd, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+    queue_packet((uint8_t *)&mouse, MOUSE_REPORT_MSG, MOUSE_REPORT_LENGTH);
+}
+
+/* Called on core1 (set_active_output / handle_output_select_msg). */
+void inject_note_output_switch(void) {
+    output_switched = true;
+}
+
+/* An output switch released everything on both PCs: follow, or the next step
+   would press the stale held keys/buttons again. Runs on core0. */
+static void sync_output_switch(void) {
+    if (output_switched) {
+        output_switched = false;
+        clear_held();
+    }
+}
+
 /* Expand a parsed command into low-level steps. Returns false on a parse error. */
 static bool inject_exec_cmd(const inject_cmd_t *c) {
     switch (c->kind) {
@@ -249,11 +320,7 @@ static bool inject_exec_cmd(const inject_cmd_t *c) {
             return true;
 
         case INJ_RELEASE_ALL:
-            held_mod = 0;
-            held_btn = 0;
-            memset(held_keys, 0, sizeof(held_keys));
-            emit_kbd(0, held_keys);                 /* release all keys */
-            push_mouse(RELATIVE, 0, 0, 0, 0);       /* release all mouse buttons */
+            release_held();
             return true;
 
         case INJ_MOVE:
@@ -305,6 +372,11 @@ static bool inject_exec_cmd(const inject_cmd_t *c) {
             return true;
 
         case INJ_TARGET:
+            /* Held state is tracked for one target only: release whatever is
+               held on the previous one first, or it would stay stuck there and
+               the next chord would carry it to the new target. */
+            if (c->target != cur_target && (held_mod || held_btn || held_keys_any()))
+                release_held();
             cur_target = c->target;
             return true;
 
@@ -350,10 +422,12 @@ static void meta_help(uint8_t itf) {
         "  mouse_up|mup [button]          release a mouse button\r\n"
         "  drag <dx> <dy> [button] [mods] press, move, release\r\n"
         "  scroll <n> [mods]              wheel, n=-127..127\r\n"
-        "  delay <ms>                     wait milliseconds\r\n"
-        "  target <local|remote>          where to inject (default remote)\r\n"
+        "  delay <ms>                     wait milliseconds (0..60000)\r\n"
+        "  target <local|remote>          where to inject (default remote);\r\n"
+        "                                 switching releases what is held\r\n"
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
-        "control: /help /contract /status /version /log on|off\r\n"
+        "control: /help /contract /status /version /log on|off /abort\r\n"
+        "  /abort drops the queue and releases everything on both PCs\r\n"
         "  'ok' = queued (poll /status for drain). /log on streams events:\r\n"
         "  evt switch output=a|b | evt pc port=a|b state=up|down | evt kbd|mouse|link state=..\r\n");
 }
@@ -423,7 +497,11 @@ static bool inject_meta(uint8_t itf, const char *line) {
     } else if (meta_eq(c, "contract")) {
         meta_contract(itf);
     } else if (meta_eq(c, "status")) {
+        sync_output_switch();
         meta_status(itf);
+    } else if (meta_eq(c, "abort")) {
+        inject_abort(&global_state);
+        tud_cdc_n_write_str(itf, "ok\r\n");
     } else if (meta_eq(c, "log")) {
         /* /log on|off : subscribe to / silence the async event stream. */
         const char *arg = c + 3; /* past "log" */
@@ -467,6 +545,8 @@ static void inject_handle_line(uint8_t itf) {
         return;
     }
 
+    sync_output_switch();
+
     inject_cmd_t cmd;
     inject_parse_line(line, &cmd);
 
@@ -493,7 +573,6 @@ static void inject_handle_line(uint8_t itf) {
 
 /* TinyUSB callback: new bytes arrived on the CDC interface. */
 void tud_cdc_rx_cb(uint8_t itf) {
-    static bool line_overflow; /* true once a line exceeded the buffer */
     uint8_t buf[64];
     uint32_t count = tud_cdc_n_read(itf, buf, sizeof(buf));
 
@@ -517,6 +596,19 @@ void tud_cdc_rx_cb(uint8_t itf) {
         } else {
             line_overflow = true; /* overlong: discard the rest of this line */
         }
+    }
+}
+
+/* TinyUSB callback: DTR changed. When the client closes the port, forget its
+   half-typed line and its event subscription, so the next client starts clean
+   (a leftover "key_down ct" would otherwise prefix its first command). */
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
+    (void)itf;
+    (void)rts;
+    if (!dtr) {
+        linelen       = 0;
+        line_overflow = false;
+        log_enabled   = false;
     }
 }
 
@@ -592,6 +684,7 @@ static void inject_log_task(void) {
 
 /* Scheduler task: emit queued steps, honoring inter-step spacing and delays. */
 void inject_task(device_t *state) {
+    sync_output_switch();
     inject_log_task(); /* presence/switch events are not rate-limited by the step gate */
 
     if (time_us_64() < inject_gate_us)
