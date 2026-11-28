@@ -112,8 +112,11 @@ modificateurs de gauche par exemple.
 ## Raccourcis de la carte
 
 Les raccourcis de la carte (Ctrl droit + K, Ctrl droit + L, Ctrl droit + Alt
-droit, la touche leader et ses sélecteurs) sont reconnus avant la répartition :
-ils agissent sur la carte et n'envoient pas leurs touches à l'autre PC.
+droit, la touche leader et ses sélecteurs) sont reconnus avant la répartition et
+agissent sur la carte. Exception : **Ctrl droit + L** (verrouiller les deux PC)
+envoie lui-même Windows + L (ou Ctrl + Cmd + Q sur macOS) aux **deux** PC, sans
+passer par les règles. Sans effet avec les règles par défaut ; à garder en tête
+si l'on réserve `left_gui`, `l` ou `q` à un PC.
 
 ## Fonctionnement technique
 
@@ -122,9 +125,8 @@ masques de modificateurs (`key_routing_config.h`, généré dans le dossier de
 build). `send_key()` (`src/keyboard.c`) part de l'état combiné des claviers
 branchés sur la carte.
 
-- **Rien n'est réservé à la sortie inactive** : le rapport entier part vers la
-  sortie active, comme dans DeskHop d'origine.
-- **Sinon** : `route_step()` (`src/key_routing.c`) coupe le rapport en deux et ne
+- La répartition a **toujours** lieu (même si rien n'est réservé à la sortie
+  inactive : sa part est alors vide). `route_step()` (`src/key_routing.c`) coupe le rapport en deux et ne
   renvoie à chaque PC sa part que si elle a changé :
   - la part de la sortie inactive (ses touches réservées) part si l'une de ces
     touches est tenue, ou vient d'être relâchée (un dernier rapport pour la
@@ -134,11 +136,16 @@ branchés sur la carte.
     `key_down shift` injecté par un script lancé au pavé reste tenu).
 
 Chaque part va en local si la sortie est le PC de cette carte, sinon à l'autre
-carte par l'UART. Le clavier peut être branché sur l'une ou l'autre carte.
+carte par l'UART. Seuls les claviers branchés sur la carte sont envoyés à l'autre
+carte, jamais ce qu'elle a elle-même reçu (rapports de l'autre carte, injection
+COM) : rien de ce qui vise un PC n'est renvoyé vers l'autre. Le clavier peut
+être branché sur l'une ou l'autre carte.
 
 La carte qui **reçoit** un rapport par l'UART le combine avec **sa propre part**
-de ses claviers locaux (`combine_kbd_states_for_pc`) : sur la sortie inactive,
-seulement ses touches réservées ; sur la sortie active, seulement le reste. Sans
+de ses claviers locaux (`combine_kbd_states_for_pc`, `route_local_share`), quelle
+que soit la sortie active : sur la sortie inactive, seulement ses touches
+réservées (rien avec `to_b` vide quand A est actif) ; sur la sortie active,
+seulement le reste. Sans
 cela, un clavier branché sur la carte qui reçoit enverrait tout son état à son
 PC : Ctrl droit + Pavé 1 tenus sur le clavier de B partiraient vers B avec le
 texte injecté depuis A, et une lettre tenue sur un clavier de A resterait bloquée
@@ -173,7 +180,8 @@ Au changement de sortie, les deux cartes relâchent toutes les touches
 - `tests/test_key_routing.c` (compilé sur la machine hôte, avec l'en-tête généré
   depuis le vrai `key_routing.conf`) vérifie que les règles par défaut donnent
   exactement le pavé + Ctrl droit vers A, la répartition des touches et des
-  modificateurs, des règles vers B, la vérification des commandes injectées
+  modificateurs, des règles vers B, la part de la carte qui reçoit
+  (`route_local_share`, dans les quatre cas), la vérification des commandes injectées
   (`route_allowed`), et des séquences de routage : appui puis
   relâchement, frappe sur le PC actif, Ctrl droit tenu autour d'une touche du
   pavé, PC actif mis à jour seulement quand sa part change, changement de sortie.

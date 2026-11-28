@@ -58,6 +58,13 @@ bool route_allowed(const route_rules_t *rules, uint8_t output, uint8_t modifier,
 void route_split(const route_report_t *in, const route_rules_t *rules, uint8_t away,
                  route_report_t *to_away, route_report_t *rest);
 
+/* A board's PC share of the keyboards plugged into that board: `rest` when the
+ * board's PC is the active output, otherwise only the keys pinned to it. Used
+ * by the board that receives a report over UART, so its own keyboards never
+ * leak keys reserved to the other PC into it, whichever output is active. */
+void route_local_share(const route_report_t *local, const route_rules_t *rules,
+                       uint8_t active_output, uint8_t board_output, route_report_t *share);
+
 /* What the split has sent to each PC so far. Zero it (route_state_reset)
  * whenever both PCs get a release from elsewhere (output switch) or the rules
  * are toggled. */

@@ -360,36 +360,19 @@ const route_rules_t *key_routing_rules(void) {
     return &key_rules;
 }
 
-/* True while the keyboard is split: some keys are pinned to the inactive PC.
-   Strict: no runtime switch, the rules always apply. */
-static bool route_split_active(device_t *state) {
-    return route_rules_any(&key_rules, away_output(state));
-}
-
-/* Split the local keyboards between the two PCs (see KEY_ROUTING.md). */
-static void split_local_kbd_states(device_t *state, route_report_t *to_away, route_report_t *rest) {
+/* What this board's PC must hold: its share of the local keyboards plus what
+   the other board sent. Always split, whichever output is active: without the
+   share, a board receiving a report would leak its own local keys to its PC
+   (Right Ctrl + keypad 1 held on B's keyboard would ride along with text
+   injected into B, a letter held on A's keyboard would stick on PC A). */
+void combine_kbd_states_for_pc(device_t *state, hid_keyboard_report_t *combined_report) {
     hid_keyboard_report_t local;
-    route_report_t in;
+    route_report_t in, share;
 
     combine_local_kbd_states(state, &local);
     to_route_report(&local, &in);
-    route_split(&in, &key_rules, away_output(state), to_away, rest);
-}
-
-/* What this board's PC must hold: the local keyboards (only this PC's share of
-   them while the keyboard is split) plus what the other board sent. Without the
-   share, a board receiving a report would leak its own unsplit local keys to
-   its PC: Right Ctrl + keypad 1 held on B's keyboard would ride along with text
-   injected into B, a letter held on A's keyboard would stick on PC A. */
-void combine_kbd_states_for_pc(device_t *state, hid_keyboard_report_t *combined_report) {
-    if (!route_split_active(state)) {
-        combine_kbd_states(state, combined_report);
-        return;
-    }
-
-    route_report_t to_away, rest;
-    split_local_kbd_states(state, &to_away, &rest);
-    from_route_report(BOARD_ROLE == state->active_output ? &rest : &to_away, combined_report);
+    route_local_share(&in, &key_rules, state->active_output, BOARD_ROLE, &share);
+    from_route_report(&share, combined_report);
     add_remote_kbd_state(state, combined_report);
 }
 
@@ -428,18 +411,10 @@ static void send_key_split(device_t *state) {
 /* If keys need to go locally, queue packet to kbd queue, else send them through UART */
 void send_key(hid_keyboard_report_t *report, device_t *state) {
     /* Keys pinned to the inactive PC go there, the rest to the active one (see
-       KEY_ROUTING.md). Nothing pinned to the inactive PC: the whole report
-       goes to the active one unsplit, so it never gets two reports for one event. */
-    if (route_split_active(state)) {
-        send_key_split(state);
-        return;
-    }
-
-    /* Create a combined report from all device states */
-    hid_keyboard_report_t combined_report;
-    combine_kbd_states(state, &combined_report);
-
-    route_kbd_report(&combined_report, state->active_output, state);
+       KEY_ROUTING.md). Always split: only this board's own keyboards are sent,
+       never the remote state (keys the other board or COM injection put
+       there), so nothing aimed at one PC is echoed to the other. */
+    send_key_split(state);
 }
 
 /* Decide if consumer control reports go local or to the other board */

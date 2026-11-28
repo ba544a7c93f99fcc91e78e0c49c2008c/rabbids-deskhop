@@ -66,6 +66,15 @@ void route_split(const route_report_t *in, const route_rules_t *rules, uint8_t a
     *rest    = r;
 }
 
+void route_local_share(const route_report_t *local, const route_rules_t *rules,
+                       uint8_t active_output, uint8_t board_output, route_report_t *share) {
+    route_report_t to_away, rest;
+    uint8_t away = active_output == 0 ? 1 : 0;
+
+    route_split(local, rules, away, &to_away, &rest);
+    *share = board_output == active_output ? rest : to_away;
+}
+
 void route_state_reset(route_state_t *state) {
     memset(state, 0, sizeof(*state));
 }

@@ -386,8 +386,35 @@ static void test_route_step_to_b(void) {
     CHECK(!sa && sr, "typing on A sends nothing more to B");
 }
 
+/* The receiving board's share of its own keyboards (combine_kbd_states_for_pc). */
+static void test_local_share(void) {
+    printf("route_local_share (receiving board)\n");
+    route_report_t local = rpt(MOD_RCTRL | MOD_LSHIFT, KP_1, K_A, 0), share;
+    route_report_t empty = rpt(0, 0, 0, 0);
+
+    /* keyboard on B, A active: B's PC is inactive, nothing is pinned to B */
+    route_local_share(&local, &rules, OUT_A, OUT_B, &share);
+    CHECK(same(&share, &empty), "inactive B gets nothing from its own keyboard (A active)");
+
+    /* keyboard on B, B active: B's PC gets the rest */
+    route_local_share(&local, &rules, OUT_B, OUT_B, &share);
+    route_report_t want_rest = rpt(MOD_LSHIFT, K_A, 0, 0);
+    CHECK(same(&share, &want_rest), "active B gets everything but the keys reserved to A");
+
+    /* keyboard on A, B active: A's PC (inactive) gets only its reserved keys */
+    route_local_share(&local, &rules, OUT_B, OUT_A, &share);
+    route_report_t want_a = rpt(MOD_RCTRL, KP_1, 0, 0);
+    CHECK(same(&share, &want_a), "inactive A gets only Right Ctrl + keypad");
+
+    /* keyboard on A, A active: everything */
+    route_local_share(&local, &rules, OUT_A, OUT_A, &share);
+    CHECK(share.modifier == (MOD_RCTRL | MOD_LSHIFT) && share.keycode[0] == KP_1
+          && share.keycode[1] == K_A, "active A gets the whole keyboard");
+}
+
 int main(void) {
     test_default_rules();
+    test_local_share();
     test_route_allowed();
     test_route_step_to_b();
     test_rules_to_b();
