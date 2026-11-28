@@ -9,3 +9,7 @@ the `test_leader` binary and runs it. The run prints per-test lines, ends with a
 summary like `leader: 42/42 checks passed`, and exits non-zero if any check
 fails. Use `make clean` to remove the binary. A thin `./run.sh` wrapper just
 calls `make`.
+
+`test_numpad.c` covers the pure numeric-keypad split (`src/numpad.c`): which
+keys belong to the keypad and how a report is divided between output A and the
+active output (see `NUMPAD.md`). It runs with the others under `make`.

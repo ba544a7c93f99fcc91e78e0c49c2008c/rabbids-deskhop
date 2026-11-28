@@ -38,6 +38,7 @@
 #include "handlers.h"
 #include "identity.h"
 #include "keyboard.h"
+#include "numpad.h"
 #include "mouse.h"
 #include "packet.h"
 #include "pinout.h"

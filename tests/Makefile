@@ -10,11 +10,15 @@ LEADER_BIN = test_leader
 INJECT_SRC = ../src/inject.c test_inject.c
 INJECT_BIN = test_inject
 
+NUMPAD_SRC = ../src/numpad.c test_numpad.c
+NUMPAD_BIN = test_numpad
+
 .PHONY: test clean
 
-test: $(LEADER_BIN) $(INJECT_BIN)
+test: $(LEADER_BIN) $(INJECT_BIN) $(NUMPAD_BIN)
 	./$(LEADER_BIN)
 	./$(INJECT_BIN)
+	./$(NUMPAD_BIN)
 
 $(LEADER_BIN): $(LEADER_SRC) ../src/include/leader.h
 	$(CC) $(CFLAGS) -o $(LEADER_BIN) $(LEADER_SRC)
@@ -22,5 +26,8 @@ $(LEADER_BIN): $(LEADER_SRC) ../src/include/leader.h
 $(INJECT_BIN): $(INJECT_SRC) ../src/include/inject.h
 	$(CC) $(CFLAGS) -o $(INJECT_BIN) $(INJECT_SRC)
 
+$(NUMPAD_BIN): $(NUMPAD_SRC) ../src/include/numpad.h
+	$(CC) $(CFLAGS) -o $(NUMPAD_BIN) $(NUMPAD_SRC)
+
 clean:
-	rm -f $(LEADER_BIN) $(INJECT_BIN)
+	rm -f $(LEADER_BIN) $(INJECT_BIN) $(NUMPAD_BIN)

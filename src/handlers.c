@@ -82,6 +82,24 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     send_value(state->switch_lock, SWITCH_LOCK_MSG);
 }
 
+/* This key combo turns the numeric keypad pinned to output A on or off. Local to
+   the board the keyboard is plugged into (that's where reports are split). */
+void numpad_to_a_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
+    state->numpad_to_a ^= 1;
+
+    /* Turned off while a keypad key is held on A: release it there, or it sticks. */
+    if (!state->numpad_to_a && state->numpad_down_on_a) {
+        hid_keyboard_report_t empty_report = {0};
+
+        if (BOARD_ROLE == OUTPUT_A)
+            queue_kbd_report(&empty_report, state);
+        else
+            queue_packet((uint8_t *)&empty_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+
+        state->numpad_down_on_a = false;
+    }
+}
+
 /* This key combo toggles gaming mode */
 void toggle_gaming_mode_handler(device_t *state, hid_keyboard_report_t *report) {
     state->gaming_mode ^= 1;

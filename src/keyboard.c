@@ -41,6 +41,13 @@ hotkey_combo_t hotkeys[] = {
      .acknowledge    = true,
      .action_handler = &screenlock_hotkey_handler},
 
+    /* Numeric keypad pinned to output A: on / off (not persisted, see NUMPAD.md) */
+    {.modifier       = KEYBOARD_MODIFIER_RIGHTCTRL,
+     .keys           = {HID_KEY_N},
+     .key_count      = 1,
+     .acknowledge    = true,
+     .action_handler = &numpad_to_a_hotkey_handler},
+
     /* Toggle gaming mode */
     {.modifier       = KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTSHIFT,
      .keys           = {HID_KEY_G},
@@ -226,6 +233,10 @@ static void add_keys(hid_keyboard_report_t *dest, const hid_keyboard_report_t *s
 void release_all_keys(device_t *state) {
     memset(state->local_kbd_states, 0, sizeof(state->local_kbd_states));
     memset(&state->remote_kbd_state, 0, sizeof(hid_keyboard_report_t));
+
+    /* Both boards release everything on an output switch, so A no longer holds
+       any pinned keypad key either. */
+    state->numpad_down_on_a = false;
     
     static hid_keyboard_report_t empty_report = {0};
     queue_kbd_report(&empty_report, state);
@@ -294,20 +305,70 @@ void queue_kbd_report(hid_keyboard_report_t *report, device_t *state) {
     queue_try_add(&state->kbd_queue, report);
 }
 
+/* Deliver a keyboard report to one output: queued locally if that output is
+   this board's PC, else sent to the other board through UART. */
+static void route_kbd_report(hid_keyboard_report_t *report, uint8_t output, device_t *state) {
+    if (output == BOARD_ROLE) {
+        queue_kbd_report(report, state);
+        state->last_activity[BOARD_ROLE] = time_us_64();
+    } else {
+        queue_packet((uint8_t *)report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+    }
+}
+
+static void to_numpad_report(const hid_keyboard_report_t *src, numpad_report_t *dst) {
+    dst->modifier = src->modifier;
+    for (int i = 0; i < NUMPAD_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        dst->keycode[i] = src->keycode[i];
+}
+
+/* Field by field: numpad_report_t has no `reserved` byte, so never memcpy. */
+static void from_numpad_report(const numpad_report_t *src, hid_keyboard_report_t *dst) {
+    memset(dst, 0, sizeof(*dst));
+    dst->modifier = src->modifier;
+    for (int i = 0; i < NUMPAD_KEYS && i < KEYS_IN_USB_REPORT; i++)
+        dst->keycode[i] = src->keycode[i];
+}
+
+/* Numeric keypad pinned to output A, while B is active: the keypad keys go to
+   A, everything else to B. Exactly one report per host for each event: B gets
+   the rest, A gets the keypad part only while a keypad key is (or just was)
+   held, so typing on B doesn't spam A with empty reports. */
+static void send_key_numpad_split(hid_keyboard_report_t *combined, device_t *state) {
+    numpad_report_t in, pinned, rest;
+    hid_keyboard_report_t pinned_report, rest_report;
+
+    to_numpad_report(combined, &in);
+    numpad_split(&in, &pinned, &rest);
+    from_numpad_report(&pinned, &pinned_report);
+    from_numpad_report(&rest, &rest_report);
+
+    route_kbd_report(&rest_report, OUTPUT_B, state);
+
+    bool pinned_down = pinned.keycode[0] != 0;
+
+    /* Send the keypad part when a keypad key is held, and once more to release it. */
+    if (pinned_down || state->numpad_down_on_a) {
+        route_kbd_report(&pinned_report, OUTPUT_A, state);
+        state->numpad_down_on_a = pinned_down;
+    }
+}
+
 /* If keys need to go locally, queue packet to kbd queue, else send them through UART */
 void send_key(hid_keyboard_report_t *report, device_t *state) {
     /* Create a combined report from all device states */
     hid_keyboard_report_t combined_report;
     combine_kbd_states(state, &combined_report);
 
-    if (CURRENT_BOARD_IS_ACTIVE_OUTPUT) {
-        /* Queue the combined report */
-        queue_kbd_report(&combined_report, state);
-        state->last_activity[BOARD_ROLE] = time_us_64();
-    } else {
-        /* Send the combined report to ensure all keys are included */
-        queue_packet((uint8_t *)&combined_report, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
+    /* Output B active: the keypad goes to A, the rest to B (see NUMPAD.md).
+       Output A active: the whole report goes to A unsplit, keypad included,
+       so A never gets two reports for one event. */
+    if (state->numpad_to_a && state->active_output == OUTPUT_B) {
+        send_key_numpad_split(&combined_report, state);
+        return;
     }
+
+    route_kbd_report(&combined_report, state->active_output, state);
 }
 
 /* Decide if consumer control reports go local or to the other board */

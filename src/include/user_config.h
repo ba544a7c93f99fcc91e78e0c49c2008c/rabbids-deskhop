@@ -303,3 +303,24 @@
  * */
 
 #define SWITCH_HOTKEY_ONLY 1
+
+
+/**================================================== *
+ * ======  Numeric Keypad Pinned To Output A  ======== *
+ * ================================================== *
+ *
+ * PC A drives PC B through COM injection (see COM_INJECTION.md). With this
+ * enabled, the keys of the numeric keypad (Num Lock, / * - +, Enter, 0-9 and
+ * the decimal point) always go to PC A, even while output B is active; the
+ * rest of the keyboard keeps following the active output. Modifiers held with
+ * a keypad key (Ctrl + keypad 1) reach A too.
+ *
+ * Right CTRL + N turns it on or off at runtime (not persisted: a reboot comes
+ * back to the value below). See NUMPAD.md.
+ *
+ * NUMPAD_TO_OUTPUT_A: [0, 1] - 1 keypad always to A (default)
+ *                            - 0 stock behaviour (keypad follows the active output)
+ *
+ * */
+
+#define NUMPAD_TO_OUTPUT_A 1

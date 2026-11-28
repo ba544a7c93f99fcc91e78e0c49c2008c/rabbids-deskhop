@@ -26,6 +26,10 @@ modèle mental d'un projet à l'autre.
 
 ---
 
+> Voir aussi [NUMPAD.md](NUMPAD.md) : le pavé numérique peut rester réservé au
+> PC A même quand la sortie active est B, pour piloter l'injection pendant
+> qu'on travaille sur B.
+
 ## 1. Build
 
 ```bash

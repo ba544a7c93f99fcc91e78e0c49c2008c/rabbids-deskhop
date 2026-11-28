@@ -69,6 +69,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/inject.c
   ${SRC_DIR}/inject_exec.c
   ${SRC_DIR}/leader.c
+  ${SRC_DIR}/numpad.c
   ${SRC_DIR}/setup.c
   ${SRC_DIR}/keyboard.c
   ${SRC_DIR}/mouse.c

@@ -242,6 +242,7 @@ void initial_setup(device_t *state) {
 
     /* Apply the configured default for gaming mode (relative mode + switching lock) */
     state->gaming_mode = state->config.gaming_mode_default;
+    state->numpad_to_a = NUMPAD_TO_OUTPUT_A;
 
     /* Reset RP2040 Core 1; launch it after all shared state is initialized. */
     multicore_reset_core1();
