@@ -41,8 +41,25 @@ jobs:
         cmake -S . -B build
         cmake --build build
 
+    - name: Build firmware (controller, DH_INJECT)
+      shell: bash
+      run: |
+        cmake -S . -B build-ctrl -DDH_INJECT=ON
+        cmake --build build-ctrl
+
+    - name: Run host tests
+      shell: bash
+      working-directory: tests
+      run: make
+
     - name: Publish artifacts
       uses: actions/upload-artifact@v4
       with:
         name: deskhop-gha-${{ github.run_number }}
         path: build/deskhop.uf2
+
+    - name: Publish controller artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: deskhop-inject-gha-${{ github.run_number }}
+        path: build-ctrl/deskhop.uf2
