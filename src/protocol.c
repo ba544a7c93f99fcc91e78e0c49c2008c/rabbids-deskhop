@@ -116,5 +116,11 @@ void queue_cc_packet(uint8_t *payload, device_t *state) {
 }
 
 void queue_system_packet(uint8_t *payload, device_t *state) {
+    /* Rabbids : la carte A est branchée sur le kiosk. Aucun rapport System
+       Control (Power Down / Sleep / Wake Up) ne lui est transmis : un faux appui
+       Power relayé depuis le clavier a déjà éteint le kiosk (logind). Point de
+       passage unique vers l'USB local, donc aucun chemin ne le contourne. */
+    if (BOARD_ROLE == OUTPUT_A)
+        return;
     _queue_packet(payload, state, 2, SYSTEM_CONTROL_LENGTH, REPORT_ID_SYSTEM, ITF_NUM_HID);
 }
