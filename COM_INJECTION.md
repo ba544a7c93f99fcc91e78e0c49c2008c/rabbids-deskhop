@@ -169,7 +169,8 @@ rien et répondent toujours en local (même file pleine).
 | `/help` (`/?`) | Référence lisible des commandes (le « contrat d'usage ») |
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
-| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole, 2 depuis `/bootsel`) |
+| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole : 2 depuis `/bootsel`, 3 depuis `/humanize`) |
+| `/humanize on\|off` | Rythmes humains et trajectoires courbes (**on** par défaut, voir §4b) ; `off` = cadence fixe historique |
 | `/bootsel [code]` | Redémarre A dans le bootloader USB, en deux temps (voir §1) |
 | `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |
 
@@ -191,6 +192,7 @@ Champs de présence de `/status` :
 - `kbd` / `mouse` : un clavier/une souris est branché **en entrée** (sur l'une ou l'autre carte).
 - `link` : heartbeat de l'autre carte frais (`up`) ou non (`down`).
 - `ver` / `peer_ver` : version du firmware de cette carte et de l'autre (heartbeat, 0 = inconnue).
+- `humanize` : `on`/`off` (§4b). `queued` compte aussi le `move`/`scroll` en cours d'émission.
 
 ### Flux d'événements (`/log on`)
 
@@ -229,6 +231,30 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
   `remote` → `KEYBOARD_REPORT_MSG` / `MOUSE_REPORT_MSG` sur l'UART, injectés par
   la carte d'en face. L'injection ignore la sortie active (on vise un PC précis).
 
+## 4b. Humanisation (STORY-52)
+
+Activée par défaut (`/humanize off` pour la cadence fixe, ex. tests ou action au
+pixel près). Modèles et paramètres repris de `remote-hid` (`firmware/lib/rhcore`,
+REQ-HUM-*), dans `src/humanize.c` (pur, testé sur l'hôte : `tests/test_humanize.c`).
+Mêmes touches, mêmes boutons, même déplacement total : seuls les temps et la
+trajectoire changent.
+
+| Commande | Comportement |
+|---|---|
+| `type` | Appui 95 ± 25 ms (40..220) ; intervalle appui→appui lognormal (médiane 150 ms, σ 0,30) pondéré par la paire de touches QWERTY (même doigt 1,55 + 0,14·d², même main 1,00 + 0,06·d^1,5, mains alternées 0,80 + 0,02·d) ; pause après espace 60..200 ms, après ponctuation 120..400 ms, réflexion 1,5 % (400..1100 ms). Continu d'une ligne `type` à la suivante |
+| `key`, `shortcut` | Modificateurs pressés 30..90 ms avant la touche, relâchés 20..70 ms après ; touche tenue 95 ± 25 ms ; 40..160 ms entre accords |
+| `move`, `drag` | Durée de Fitts 90 + 140·log2(d/20 + 1) ms ± 13 % ; Bézier courbe, profil de vitesse lognormal (pic vers 40 %) ; sous-mouvement principal à ~94 % (dépassement 15 % des fois au-delà de 300 px), correction à jerk minimal après 70..220 ms (10 % : deux corrections) ; tremblement 8..12 Hz (0,3..0,8 px, nul aux extrémités) ; un rapport toutes les 8 ms. La somme des rapports vaut exactement `dx, dy` |
+| `click` | Appui lognormal par bouton (gauche 85, droit 105, milieu 120 ms ; 48..300) ; 80..160 ms entre clics d'un double-clic |
+| `scroll` | Cran par cran, rafales de 3..6 (40 ms médian entre crans), 120..300 ms entre rafales |
+| toutes | 40..160 ms avant chaque action, 150..450 ms quand on passe du clavier à la souris |
+
+Inchangés : `moveto` (position absolue, le point de départ est inconnu),
+`key_down`/`key_up`, `mouse_down`/`mouse_up`, `delay` (exact), `release_all`.
+Un `move`/`scroll` occupe **un** slot de la file et est émis tic par tic ;
+`/abort` l'arrête au tic suivant. Pas de fautes de frappe (`remote-hid` les
+désactive par défaut). Graine aléatoire neuve à chaque ligne (`get_rand_32`).
+Durées typiques : 500 px ≈ 0,8..1,2 s, 47 caractères ≈ 7..10 s.
+
 ## 5. Limites
 
 - **Layout US** pour `type` (les caractères sans touche US sont ignorés).
@@ -254,9 +280,9 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 - Réponses `ok` sans effet : un 7ᵉ `key_down` au-delà de six touches tenues est
   ignoré (limite du rapport HID), et `type` saute les caractères sans touche US
   (tabulation, accents).
-- **Pas d'humanisation** : DeskHop est un injecteur transparent, donc les options
-  `remote-hid` de rythme/courbe (`precise`, `humanize`, `speed`, `mode`, `typos`)
-  n'ont pas d'équivalent — tout est émis « précis » à cadence fixe (~250 rapports/s).
+- **Humanisation globale** (§4b) : `/humanize on|off` vaut pour toute la carte ;
+  pas encore d'options par commande comme `remote-hid` (`precise`, `speed`,
+  `mode`, `typos`).
 - Pas de `mouse_path` (liste de points lissée) : approximable par des `move`
   successifs. Évolution possible, alignée sur `remote-hid`.
 - L'injection partage l'état clavier/souris avec la frappe réelle : éviter
@@ -281,4 +307,6 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 | `src/setup.c` | `cdc_permitted()` : double sonde du rôle (A confirmé) avant `tud_init()` |
 | `src/main.c`, `src/include/tasks.h` | Tâche `inject_task` (core0, sous `DH_INJECT`) |
 | `CMakeLists.txt` | Option `DH_INJECT` |
+| `src/humanize.c` / `src/include/humanize.h` | Modèles humains (temps clavier/clic, trajectoires, molette), pur |
 | `tests/test_inject.c` | Tests du parser (hôte, `cd tests && make`) |
+| `tests/test_humanize.c` | Tests des modèles humains (bornes, médianes, somme exacte des trajectoires) |

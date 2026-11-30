@@ -69,6 +69,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/identity.c
   ${SRC_DIR}/inject.c
   ${SRC_DIR}/inject_exec.c
+  ${SRC_DIR}/humanize.c
   ${SRC_DIR}/leader.c
   ${SRC_DIR}/key_routing.c
   ${SRC_DIR}/setup.c

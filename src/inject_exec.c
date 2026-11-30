@@ -36,6 +36,7 @@
 #endif
 
 #include "inject.h"
+#include "humanize.h"
 
 #include <pico/bootrom.h>
 #include <pico/rand.h>
@@ -48,7 +49,7 @@
 static uint32_t dropped_lines;
 
 /* 2: /bootsel, ver=/peer_ver= in /status, fw= in /version */
-#define INJECT_PROTO_VERSION 2
+#define INJECT_PROTO_VERSION 3 /* 3: /humanize, humanize= in /status */
 #define INJECT_CDC_ITF       0        /* the single CDC/COM interface */
 #define PEER_LINK_TIMEOUT_US 3000000ULL /* heartbeats are 1 Hz; 3 missed = link down */
 
@@ -107,6 +108,8 @@ static bool any_mouse(void) {
 #define STEP_KBD   0
 #define STEP_MOUSE 1
 #define STEP_DELAY 2
+#define STEP_PATH  3 /* humanized relative move, emitted tick by tick (one ring slot) */
+#define STEP_WHEEL 4 /* humanized scroll, notch by notch (one ring slot) */
 
 #define INJECT_RING    256   /* max queued low-level steps */
 #define INJECT_LINEBUF 128   /* max command line length */
@@ -119,17 +122,43 @@ static bool any_mouse(void) {
 #define INJECT_MAX_STEPS_PER_LINE (2 * (INJECT_MAX_TEXT - 1))
 
 typedef struct {
-    uint8_t kind;
-    uint8_t target;
+    uint8_t  kind;
+    uint8_t  target;
+    uint16_t pre_ms;  /* wait before emitting (humanized gaps); 0 = none */
+    uint16_t post_ms; /* wait after emitting (key hold...); 0 = INTER_STEP_US */
     union {
         hid_keyboard_report_t kbd;
         mouse_report_t        mouse;
         uint32_t              delay_ms;
+        struct {
+            int16_t dx, dy;   /* STEP_PATH: total move; STEP_WHEEL: dy = notches */
+            uint8_t buttons;  /* buttons held during it (drag) */
+        } gen;
     } u;
 } inject_step_t;
 
 static inject_step_t ring[INJECT_RING];
 static uint16_t ring_head, ring_tail;
+
+/* Humanized injection (STORY-52, models from remote-hid; humanize.c). On by
+   default; "/humanize off" restores the historical fixed cadence (tests,
+   pixel-precise actions). Only timings and mouse paths change: the same keys,
+   buttons and total displacement reach the PC. */
+static bool     humanize_on = true;
+static hz_rng_t hz_rng;
+static uint16_t pending_pre_ms; /* consumed by the next queued step */
+static int8_t   last_dev = -1;  /* 0 keyboard, 1 mouse, -1 none (action gap) */
+/* typing continuity across `type` lines (the agent splits long text) */
+static bool     type_cont;
+static uint8_t  type_prev_kc;
+static char     type_prev_char;
+static uint16_t type_prev_hold;
+
+/* Generator: a STEP_PATH / STEP_WHEEL being emitted (counts as queued). */
+static uint8_t    gen_kind; /* 0 = idle */
+static uint8_t    gen_target, gen_buttons;
+static hz_path_t  gen_path;
+static hz_wheel_t gen_wheel;
 static uint64_t inject_gate_us;
 static uint8_t  cur_target = INJECT_TARGET_REMOTE;
 
@@ -153,8 +182,24 @@ static bool ring_push(const inject_step_t *s) {
     if (next == ring_tail)
         return false; /* full: drop (the line was too long for the queue) */
     ring[ring_head] = *s;
+    if (pending_pre_ms && !ring[ring_head].pre_ms) {
+        ring[ring_head].pre_ms = pending_pre_ms;
+        pending_pre_ms         = 0;
+    }
     ring_head = next;
     return true;
+}
+
+/* Set the post-emission wait of the step just pushed (key hold, click hold). */
+static void set_last_post(uint32_t ms) {
+    uint16_t last = (uint16_t)((ring_head + INJECT_RING - 1) % INJECT_RING);
+    ring[last].post_ms = (uint16_t)(ms > 65535 ? 65535 : ms);
+}
+
+/* Wait before the next pushed step. */
+static void pre_gap(uint32_t ms) {
+    uint32_t v = (uint32_t)pending_pre_ms + ms;
+    pending_pre_ms = (uint16_t)(v > 65535 ? 65535 : v);
 }
 
 /* Number of free slots in the ring (capacity is INJECT_RING - 1). */
@@ -165,6 +210,11 @@ static uint16_t ring_free(void) {
 /* Number of steps currently queued (pending emission). */
 static uint16_t ring_count(void) {
     return (uint16_t)((ring_head - ring_tail + INJECT_RING) % INJECT_RING);
+}
+
+/* Steps still to play, a move/scroll being emitted included (/status queued). */
+static uint16_t pending_count(void) {
+    return (uint16_t)(ring_count() + (gen_kind ? 1 : 0));
 }
 
 static bool ring_pop(inject_step_t *s) {
@@ -213,6 +263,26 @@ static void tap_chord(uint8_t modifier, uint8_t keycode) {
     emit_kbd(held_mod, held_keys); /* release just the tapped keys/mods */
 }
 
+/* Humanized chord: new modifiers go down first (lead), the key is held a human
+   time, modifiers come up after it (lag). 2 steps, 4 with extra modifiers. */
+static void tap_chord_h(uint8_t modifier, uint8_t keycode) {
+    uint8_t extra = (uint8_t)(modifier & ~held_mod);
+    uint8_t tmp[6];
+    memcpy(tmp, held_keys, sizeof(tmp));
+    keys_add(tmp, keycode);
+    if (extra && keycode) {
+        emit_kbd(held_mod | modifier, held_keys); /* modifiers down */
+        set_last_post(hz_mod_lead_ms(&hz_rng));
+    }
+    emit_kbd(held_mod | modifier, tmp); /* key down */
+    set_last_post(hz_key_hold_ms(&hz_rng));
+    if (extra && keycode) {
+        emit_kbd(held_mod | modifier, held_keys); /* key up */
+        set_last_post(hz_mod_lag_ms(&hz_rng));
+    }
+    emit_kbd(held_mod, held_keys); /* back to baseline */
+}
+
 static void push_mouse(uint8_t mode, uint8_t buttons, int16_t x, int16_t y, int8_t wheel) {
     inject_step_t s = {.kind = STEP_MOUSE, .target = cur_target};
     s.u.mouse.mode    = mode;
@@ -229,15 +299,30 @@ static void push_delay(uint32_t ms) {
     ring_push(&s);
 }
 
+/* One ring slot for a whole humanized move or scroll (see inject_task). */
+static void push_gen(uint8_t kind, int16_t dx, int16_t dy, uint8_t buttons) {
+    inject_step_t s = {.kind = kind, .target = cur_target};
+    s.u.gen.dx      = dx;
+    s.u.gen.dy      = dy;
+    s.u.gen.buttons = buttons;
+    ring_push(&s);
+}
+
 /* Momentarily press extra modifiers on top of the held keyboard baseline
    (for a click/scroll/drag with modifiers held), returning to baseline. */
 static void mods_press(uint8_t mods) {
-    if (mods)
+    if (mods) {
         emit_kbd(held_mod | mods, held_keys);
+        if (humanize_on)
+            set_last_post(hz_mod_lead_ms(&hz_rng));
+    }
 }
 static void mods_release(uint8_t mods) {
-    if (mods)
+    if (mods) {
+        if (humanize_on)
+            pre_gap(hz_mod_lag_ms(&hz_rng));
         emit_kbd(held_mod, held_keys);
+    }
 }
 
 static bool held_keys_any(void) {
@@ -286,6 +371,10 @@ static void abort_release_try(device_t *state) {
 static void inject_abort(device_t *state) {
     ring_tail      = ring_head;
     inject_gate_us = 0;
+    gen_kind       = 0;
+    pending_pre_ms = 0;
+    type_cont      = false;
+    last_dev       = -1;
     clear_held();
 
     abort_release_pending = true;
@@ -447,8 +536,123 @@ static bool cmd_respects_routing(const inject_cmd_t *c) {
     }
 }
 
+static bool inject_exec_cmd_raw(const inject_cmd_t *c);
+
+/* Device a command acts on: 0 keyboard, 1 mouse, -1 neither (delay, target...). */
+static int8_t cmd_device(inject_kind_t k) {
+    switch (k) {
+        case INJ_TYPE: case INJ_KEY: case INJ_SHORTCUT: case INJ_KEY_DOWN: case INJ_KEY_UP:
+            return 0;
+        case INJ_MOVE: case INJ_MOVETO: case INJ_CLICK: case INJ_MOUSE_DOWN:
+        case INJ_MOUSE_UP: case INJ_DRAG: case INJ_SCROLL:
+            return 1;
+        default:
+            return -1;
+    }
+}
+
+/* Humanized `type`: each character held a human time, press-to-press interval
+   from the key pair (humanize.c), continuing across consecutive `type` lines. */
+static void type_h(const char *text) {
+    for (const char *p = text; *p; p++) {
+        uint8_t kc;
+        bool shift;
+        if (!inject_ascii_to_hid(*p, &kc, &shift))
+            continue;
+        if (type_cont) {
+            uint32_t ik = hz_interkey_ms(&hz_rng, type_prev_kc, kc, type_prev_char);
+            pre_gap(ik > type_prev_hold + 15 ? ik - type_prev_hold : 15);
+        }
+        uint8_t tmp[6];
+        memcpy(tmp, held_keys, sizeof(tmp));
+        keys_add(tmp, kc);
+        emit_kbd(held_mod | (shift ? INJECT_MOD_SHIFT : 0), tmp);
+        uint32_t hold = hz_key_hold_ms(&hz_rng);
+        set_last_post(hold);
+        emit_kbd(held_mod, held_keys);
+        type_cont      = true;
+        type_prev_kc   = kc;
+        type_prev_char = *p;
+        type_prev_hold = (uint16_t)hold;
+    }
+}
+
+/* Humanized expansion. Same reports as the raw one, human timings; moves and
+   scrolls become one generator slot each. */
+static bool inject_exec_cmd_h(const inject_cmd_t *c) {
+    int8_t dev = cmd_device(c->kind);
+    if (c->kind != INJ_TYPE)
+        type_cont = false;
+    if (dev >= 0 && !(c->kind == INJ_TYPE && type_cont)) {
+        pre_gap(hz_action_gap_ms(&hz_rng, last_dev >= 0 && dev != last_dev));
+        last_dev = dev;
+    }
+
+    switch (c->kind) {
+        case INJ_TYPE:
+            type_h(c->text);
+            return true;
+
+        case INJ_KEY:
+            tap_chord_h(c->modifier, c->keycode);
+            return true;
+
+        case INJ_SHORTCUT:
+            for (uint8_t i = 0; i < c->nchords; i++) {
+                if (i)
+                    pre_gap(hz_action_gap_ms(&hz_rng, false));
+                tap_chord_h(c->chords[i].modifier, c->chords[i].keycode);
+            }
+            return true;
+
+        case INJ_MOVE:
+            push_gen(STEP_PATH, c->x, c->y, held_btn);
+            return true;
+
+        case INJ_CLICK: {
+            uint8_t n = c->count ? c->count : 1;
+            mods_press(c->modifier);
+            for (uint8_t i = 0; i < n; i++) {
+                if (i)
+                    pre_gap(hz_click_gap_ms(&hz_rng));
+                push_mouse(RELATIVE, held_btn | c->buttons, 0, 0, 0); /* press */
+                set_last_post(hz_click_hold_ms(&hz_rng, c->buttons));
+                push_mouse(RELATIVE, held_btn, 0, 0, 0);              /* release */
+            }
+            mods_release(c->modifier);
+            return true;
+        }
+
+        case INJ_DRAG:
+            mods_press(c->modifier);
+            push_mouse(RELATIVE, held_btn | c->buttons, 0, 0, 0); /* button down */
+            set_last_post(hz_click_gap_ms(&hz_rng));             /* settle before moving */
+            push_gen(STEP_PATH, c->x, c->y, held_btn | c->buttons);
+            pre_gap(hz_click_gap_ms(&hz_rng));                   /* settle before release */
+            push_mouse(RELATIVE, held_btn, 0, 0, 0);              /* button up */
+            mods_release(c->modifier);
+            return true;
+
+        case INJ_SCROLL:
+            mods_press(c->modifier);
+            push_gen(STEP_WHEEL, 0, c->y, held_btn);
+            mods_release(c->modifier);
+            return true;
+
+        default:
+            /* key_down/up, mouse_down/up, moveto, delay, target, release_all:
+               no human model of their own, the action gap above is enough */
+            return inject_exec_cmd_raw(c);
+    }
+}
+
 /* Expand a parsed command into low-level steps. Returns false on a parse error. */
 static bool inject_exec_cmd(const inject_cmd_t *c) {
+    return humanize_on ? inject_exec_cmd_h(c) : inject_exec_cmd_raw(c);
+}
+
+/* Historical fixed-cadence expansion (humanize off). */
+static bool inject_exec_cmd_raw(const inject_cmd_t *c) {
     switch (c->kind) {
         case INJ_TYPE:
             for (const char *p = c->text; *p; p++) {
@@ -589,6 +793,7 @@ static void meta_help(uint8_t itf) {
         "                                 switching releases what is held\r\n"
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
         "control: /help /contract /status /version /log on|off /abort /bootsel\r\n"
+        "  /humanize on|off: human timings, curved mouse paths (default on)\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
         "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> [force] (10 s)\r\n"
         "  reboots this board into the USB bootloader (RPI-RP2) to copy a new .uf2;\r\n"
@@ -639,9 +844,9 @@ static void meta_status(uint8_t itf) {
     snprintf(line, sizeof(line),
              "status target=%s queued=%u held_mod=0x%02X held_keys=%u held_btn=0x%02X "
              "dropped=%lu log=%s board=%c output=%c pc_a=%s pc_b=%s kbd=%s mouse=%s link=%s "
-             "ver=%u peer_ver=%u\r\n",
+             "ver=%u peer_ver=%u humanize=%s\r\n",
              cur_target == INJECT_TARGET_REMOTE ? "remote" : "local",
-             (unsigned)ring_count(), (unsigned)held_mod, (unsigned)nkeys,
+             (unsigned)pending_count(), (unsigned)held_mod, (unsigned)nkeys,
              (unsigned)held_btn, (unsigned long)dropped_lines,
              log_enabled ? "on" : "off",
              global_state.board_role == OUTPUT_A ? 'a' : 'b',
@@ -649,7 +854,8 @@ static void meta_status(uint8_t itf) {
              pc_token(OUTPUT_A), pc_token(OUTPUT_B),
              any_kbd() ? "up" : "down", any_mouse() ? "up" : "down",
              peer_link_up() ? "up" : "down",
-             (unsigned)global_state._running_fw.version, (unsigned)global_state.peer_fw_version);
+             (unsigned)global_state._running_fw.version, (unsigned)global_state.peer_fw_version,
+             humanize_on ? "on" : "off");
     tud_cdc_n_write_str(itf, line);
 }
 
@@ -688,6 +894,19 @@ static bool inject_meta(uint8_t itf, const char *line) {
             tud_cdc_n_write_str(itf, "ok\r\n");
         } else {
             tud_cdc_n_write_str(itf, "err usage: /log on|off\r\n");
+        }
+    } else if (meta_eq(c, "humanize")) {
+        /* /humanize on|off : human timings and mouse paths (default on) */
+        const char *arg = c + 8; /* past "humanize" */
+        while (*arg == ' ' || *arg == '\t')
+            arg++;
+        if (meta_eq(arg, "on") || meta_eq(arg, "off")) {
+            humanize_on    = meta_eq(arg, "on");
+            type_cont      = false;
+            last_dev       = -1;
+            tud_cdc_n_write_str(itf, "ok\r\n");
+        } else {
+            tud_cdc_n_write_str(itf, "err usage: /humanize on|off\r\n");
         }
     } else if (meta_eq(c, "version")) {
         char line2[48];
@@ -745,6 +964,8 @@ static void inject_handle_line(uint8_t itf) {
         ok = false; /* backpressure: queue too full to admit atomically */
         dropped_lines++;
     } else {
+        if (humanize_on)
+            hz_seed(&hz_rng, get_rand_32()); /* fresh randomness for every line */
         ok = inject_exec_cmd(&cmd);
     }
 
@@ -888,11 +1109,50 @@ void inject_task(device_t *state) {
     if (time_us_64() < inject_gate_us)
         return;
 
+    uint64_t now = time_us_64();
+
+    /* A humanized move or scroll in progress: one report per tick */
+    if (gen_kind) {
+        mouse_report_t m = {.mode = RELATIVE, .buttons = gen_buttons};
+        uint32_t wait_ms = 0;
+        bool more;
+        if (gen_kind == STEP_PATH) {
+            int16_t dx = 0, dy = 0;
+            more = hz_path_next(&gen_path, &dx, &dy, &wait_ms);
+            m.x  = dx;
+            m.y  = dy;
+        } else {
+            int8_t w = 0;
+            more    = hz_wheel_next(&gen_wheel, &hz_rng, &w, &wait_ms);
+            m.wheel = w;
+        }
+        if (!more) {
+            gen_kind       = 0;
+            inject_gate_us = now + INTER_STEP_US;
+            return;
+        }
+        if (m.x || m.y || m.wheel) { /* a pause tick emits nothing */
+            if (gen_target == INJECT_TARGET_LOCAL)
+                queue_mouse_report(&m, state);
+            else
+                queue_packet((uint8_t *)&m, MOUSE_REPORT_MSG, MOUSE_REPORT_LENGTH);
+        }
+        inject_gate_us = now + (uint64_t)wait_ms * 1000;
+        return;
+    }
+
+    /* Humanized gap before the next step */
+    if (ring_tail != ring_head && ring[ring_tail].pre_ms) {
+        inject_gate_us          = now + (uint64_t)ring[ring_tail].pre_ms * 1000;
+        ring[ring_tail].pre_ms  = 0;
+        return;
+    }
+
     inject_step_t s;
     if (!ring_pop(&s))
         return;
 
-    uint64_t now = time_us_64();
+    uint64_t post_us = s.post_ms ? (uint64_t)s.post_ms * 1000 : INTER_STEP_US;
 
     switch (s.kind) {
         case STEP_DELAY:
@@ -904,7 +1164,7 @@ void inject_task(device_t *state) {
                 queue_kbd_report(&s.u.kbd, state);
             else
                 queue_packet((uint8_t *)&s.u.kbd, KEYBOARD_REPORT_MSG, KBD_REPORT_LENGTH);
-            inject_gate_us = now + INTER_STEP_US;
+            inject_gate_us = now + post_us;
             break;
 
         case STEP_MOUSE:
@@ -912,7 +1172,25 @@ void inject_task(device_t *state) {
                 queue_mouse_report(&s.u.mouse, state);
             else
                 queue_packet((uint8_t *)&s.u.mouse, MOUSE_REPORT_MSG, MOUSE_REPORT_LENGTH);
-            inject_gate_us = now + INTER_STEP_US;
+            inject_gate_us = now + post_us;
+            break;
+
+        case STEP_PATH:
+            hz_seed(&hz_rng, get_rand_32());
+            hz_path_plan(&gen_path, &hz_rng, s.u.gen.dx, s.u.gen.dy);
+            gen_kind       = STEP_PATH;
+            gen_target     = s.target;
+            gen_buttons    = s.u.gen.buttons;
+            inject_gate_us = now;
+            break;
+
+        case STEP_WHEEL:
+            hz_seed(&hz_rng, get_rand_32());
+            hz_wheel_plan(&gen_wheel, &hz_rng, s.u.gen.dy);
+            gen_kind       = STEP_WHEEL;
+            gen_target     = s.target;
+            gen_buttons    = s.u.gen.buttons;
+            inject_gate_us = now;
             break;
     }
 }
