@@ -1,8 +1,10 @@
 # Build de l'image DH_INJECT (les deux cartes, COM sur A seulement) sur le
-# scale set ARC arc-rabbids-deskhop du cluster k3s lab (déclaré par
-# .homelab/firmware.yaml, généré par le scan de homelab-iac).
-# Runner non root, sans apt : cmake + arm-gnu-toolchain téléchargés en espace
-# utilisateur et mis en cache. disk/disk.img est versionné (pas de mkdosfs/mount).
+# runner docker-rabbids-deskhop du LXC de build Proxmox (profil docker déclaré
+# par .homelab/firmware.yaml, généré par le scan de homelab-iac).
+# Le job tourne dans un conteneur jetable : rien ne s'installe sur l'hôte
+# partagé. cmake + arm-gnu-toolchain sont téléchargés puis mis en cache.
+# disk/disk.img est versionné (pas de mkdosfs/mount).
+# Pas de déclencheur pull_request : une PR de fork ne s'exécute jamais ici.
 name: Build
 
 on:
@@ -25,9 +27,16 @@ env:
 
 jobs:
   build:
-    runs-on: arc-rabbids-deskhop
+    runs-on: docker-rabbids-deskhop
+    container: debian:trixie-slim
     timeout-minutes: 30
     steps:
+    - name: Base packages
+      shell: bash
+      run: |
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends ca-certificates curl python3 git >/dev/null
+
     - name: Checkout
       uses: actions/checkout@v4
 

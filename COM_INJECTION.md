@@ -50,7 +50,7 @@ cmake -S . -B build-ctrl -DDH_INJECT=ON && cmake --build build-ctrl
 cmake -S . -B build && cmake --build build
 ```
 
-CI (`.github/workflows/build.yml`, runner `arc-rabbids-deskhop`) : artefact
+CI (`.github/workflows/build.yml`, runner Proxmox `docker-rabbids-deskhop`) : artefact
 `deskhop-<sha>` avec `deskhop-inject.uf2` et `SHA256SUMS`. L'image sans COM n'est
 pas publiée : sur la même échelle de version, elle se propagerait par recopie et
 supprimerait le port COM de A, donc le flash à distance.
