@@ -169,7 +169,8 @@ rien et répondent toujours en local (même file pleine).
 | `/help` (`/?`) | Référence lisible des commandes (le « contrat d'usage ») |
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
-| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole : 2 depuis `/bootsel`, 3 depuis `/humanize`) |
+| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole : 2 depuis `/bootsel`, 3 depuis `/humanize`, 4 depuis `/output`) |
+| `/output a\|b\|toggle` | Change la sortie active (clavier/souris physiques), comme le raccourci Arrêt défil ×2 + F1/F2/F3 ; appliqué sur core1 en ~10 ms (`output=` dans `/status`) ; `err switch locked` si le verrou (Ctrl droit + L) est actif |
 | `/humanize on\|off` | Rythmes humains et trajectoires courbes (**on** par défaut, voir §4b) ; `off` = cadence fixe historique |
 | `/bootsel [code]` | Redémarre A dans le bootloader USB, en deux temps (voir §1) |
 | `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |

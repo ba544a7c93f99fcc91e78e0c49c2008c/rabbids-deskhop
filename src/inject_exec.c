@@ -49,7 +49,7 @@
 static uint32_t dropped_lines;
 
 /* 2: /bootsel, ver=/peer_ver= in /status, fw= in /version */
-#define INJECT_PROTO_VERSION 3 /* 3: /humanize, humanize= in /status */
+#define INJECT_PROTO_VERSION 4 /* 3: /humanize, humanize= in /status; 4: /output */
 #define INJECT_CDC_ITF       0        /* the single CDC/COM interface */
 #define PEER_LINK_TIMEOUT_US 3000000ULL /* heartbeats are 1 Hz; 3 missed = link down */
 
@@ -474,6 +474,47 @@ static void bootsel_task(device_t *state) {
     reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
 }
 
+/* /output a|b|toggle: select the active output (physical keyboard/mouse) from
+   the COM port, like the leader-key hotkeys. Requested on core0 (CDC), applied
+   on core1 by inject_output_request_task, where the hotkeys and keyboard state
+   live, so no keyboard state is touched from two cores at once. Honors
+   switch_lock like every other switch path. */
+#define OUTPUT_REQ_NONE   0
+#define OUTPUT_REQ_A      1
+#define OUTPUT_REQ_B      2
+#define OUTPUT_REQ_TOGGLE 3
+static volatile uint8_t output_request;
+
+void inject_output_request_task(device_t *state) {
+    uint8_t req = output_request;
+    if (req == OUTPUT_REQ_NONE)
+        return;
+    output_request = OUTPUT_REQ_NONE;
+    if (!state->cdc_enabled || state->switch_lock)
+        return;
+    if (req == OUTPUT_REQ_TOGGLE)
+        set_active_output(state, state->active_output ^ 1);
+    else
+        set_active_output(state, req == OUTPUT_REQ_A ? OUTPUT_A : OUTPUT_B);
+}
+
+static void meta_output(uint8_t itf, const char *arg) {
+    while (*arg == ' ' || *arg == '\t')
+        arg++;
+    uint8_t req = meta_eq(arg, "a")        ? OUTPUT_REQ_A
+                  : meta_eq(arg, "b")      ? OUTPUT_REQ_B
+                  : meta_eq(arg, "toggle") ? OUTPUT_REQ_TOGGLE
+                                           : OUTPUT_REQ_NONE;
+    if (req == OUTPUT_REQ_NONE) {
+        tud_cdc_n_write_str(itf, "err usage: /output a|b|toggle\r\n");
+    } else if (global_state.switch_lock) {
+        tud_cdc_n_write_str(itf, "err switch locked\r\n");
+    } else {
+        output_request = req;
+        tud_cdc_n_write_str(itf, "ok\r\n"); /* applied within ~10 ms; /status output= */
+    }
+}
+
 /* Called on core1 (set_active_output / handle_output_select_msg). */
 void inject_note_output_switch(void) {
     output_switched = true;
@@ -809,6 +850,7 @@ static void meta_help(uint8_t itf) {
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
         "control: /help /contract /status /version /log on|off /abort /bootsel\r\n"
         "  /humanize on|off: human timings, curved mouse paths (default on)\r\n"
+        "  /output a|b|toggle: switch the physical keyboard/mouse (like the hotkey)\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
         "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> [force] (10 s)\r\n"
         "  reboots this board into the USB bootloader (RPI-RP2) to copy a new .uf2;\r\n"
@@ -910,6 +952,8 @@ static bool inject_meta(uint8_t itf, const char *line) {
         } else {
             tud_cdc_n_write_str(itf, "err usage: /log on|off\r\n");
         }
+    } else if (meta_eq(c, "output")) {
+        meta_output(itf, c + 6); /* past "output" */
     } else if (meta_eq(c, "humanize")) {
         /* /humanize on|off : human timings and mouse paths (default on) */
         const char *arg = c + 8; /* past "humanize" */
