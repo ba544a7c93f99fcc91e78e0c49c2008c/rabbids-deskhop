@@ -173,6 +173,12 @@ typedef struct {
        board report both outputs' PC/keyboard/mouse presence, not just its own. */
     uint8_t  peer_present_flags; // bit0 = its PC up, bit1 = keyboard, bit2 = mouse
     uint64_t peer_last_seen;     // time_us_64() of the last heartbeat received
+    uint16_t peer_fw_version;    // firmware version the other board runs (heartbeat), 0 = unknown
+
+    /* COM (CDC) interface allowed on this board. Decided once in initial_setup(),
+       before tud_init(), never changed afterwards: only a DH_INJECT board that
+       probes positively as board A gets it (board B is HID only, always). */
+    bool cdc_enabled;
 
     /* Leader-key output switching (anti-phantom). Pure state machine in leader.c:
        tap(s) of the leader key are withheld from the PC, a selector then switches. */

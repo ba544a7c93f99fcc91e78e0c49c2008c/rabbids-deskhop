@@ -74,34 +74,62 @@ void pio_usb_host_config(device_t *state) {
     - If the entire sequence of values match, we are definitely floating
       so IC is not connected on BOARD_A_RX, and we're BOARD B
 */
-int board_autoprobe(void) {
+/* True if the pin just follows our pull-up/down through the whole sequence,
+   i.e. nothing drives it (floating). False as soon as one read disagrees. */
+static bool pin_is_floating(uint pin) {
     const bool probing_sequence[] = {true, false, false, true, true, false, true, false};
     const int seq_len = ARRAY_SIZE(probing_sequence);
 
     /* Set the pin as INPUT and initialize it */
-    gpio_init(BOARD_A_RX);
-    gpio_set_dir(BOARD_A_RX, GPIO_IN);
+    gpio_init(pin);
+    gpio_set_dir(pin, GPIO_IN);
 
     for (int i=0; i<seq_len; i++) {
         if (probing_sequence[i])
-            gpio_pull_up(BOARD_A_RX);
+            gpio_pull_up(pin);
         else
-            gpio_pull_down(BOARD_A_RX);
+            gpio_pull_down(pin);
 
         /* Wait for value to settle */
         sleep_ms(3);
 
         /* Read the value */
-        bool value = gpio_get(BOARD_A_RX);
-        gpio_disable_pulls(BOARD_A_RX);
+        bool value = gpio_get(pin);
+        gpio_disable_pulls(pin);
 
-        /* If values mismatch at any point, means IC is connected and we're board A */
+        /* If values mismatch at any point, something (the isolator) drives the pin */
         if (probing_sequence[i] != value)
-            return OUTPUT_A;
+            return false;
     }
 
-    /* If it was just reading the pull up/down in all cases, pin is floating and we're board B */
-    return OUTPUT_B;
+    /* It was just reading the pull up/down in all cases: floating */
+    return true;
+}
+
+int board_autoprobe(void) {
+    /* Isolator on BOARD_A_RX = we're board A, floating = board B */
+    return pin_is_floating(BOARD_A_RX) ? OUTPUT_B : OUTPUT_A;
+}
+
+/* May this board expose the COM (CDC) port? Fail-closed, decided before tud_init():
+   - DH_INJECT: only board A, and only if confirmed by a second, independent probe:
+     on board A the isolator drives BOARD_A_RX and BOARD_B_RX is left floating
+     (board B is the mirror image). Any inconsistent reading = HID only. So board
+     B never enumerates a CDC interface, even running the very same image.
+   - DH_DEBUG (debug log builds, never deployed): unchanged, both boards.
+   - otherwise: no CDC compiled in at all. */
+static bool cdc_permitted(device_t *state) {
+#if defined(DH_INJECT)
+    if (state->board_role != OUTPUT_A)
+        return false;
+    return pin_is_floating(BOARD_B_RX);
+#elif defined(DH_DEBUG)
+    (void)state;
+    return true;
+#else
+    (void)state;
+    return false;
+#endif
 }
 
 
@@ -226,6 +254,9 @@ void initial_setup(device_t *state) {
 
     /* Detect which board we're running on */
     state->board_role = board_autoprobe();
+
+    /* COM port or not: fixed for this boot, before USB enumerates */
+    state->cdc_enabled = cdc_permitted(state);
 
     /* Initialize and configure UART */
     serial_init();

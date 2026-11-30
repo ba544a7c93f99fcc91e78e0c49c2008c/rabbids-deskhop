@@ -105,6 +105,7 @@ set(COMMON_LINK_LIBRARIES
   tinyusb_host
   pico_multicore
   pico_unique_id
+  pico_rand
   Pico-PIO-USB
 )
 set(binary deskhop)
@@ -153,8 +154,23 @@ pico_set_linker_script(${binary} ${CMAKE_SOURCE_DIR}/misc/memory_map.ld)
 ## Build other file formats as well
 pico_add_extra_outputs(${binary})
 
-# For internal firmware use, to simplify comparison: 0.72 -> 172
-math(EXPR FIRMWARE_VERSION "${VERSION_MAJOR} * 1000 + ${VERSION_MINOR} + 100")
+# Firmware version (uint16 in the metadata, sent in the heartbeat). A board copies
+# the other board's image when the other one runs a HIGHER version, so it must grow
+# with every build for board B to follow a new image flashed on board A.
+# Default: hours since 2026-01-01T00:00Z at configure time (> 0.80's 180 ; fits
+# 16 bits until 2033). Override with -DDH_FW_VERSION=<n> (e.g. to force a value).
+# Upstream scheme was major*1000 + minor + 100 (0.72 -> 172).
+set(DH_FW_VERSION "" CACHE STRING "Firmware version (empty = hours since 2026-01-01 UTC)")
+if (DH_FW_VERSION STREQUAL "")
+  string(TIMESTAMP _dh_now "%s" UTC)
+  math(EXPR FIRMWARE_VERSION "(${_dh_now} - 1767225600) / 3600")
+else()
+  set(FIRMWARE_VERSION ${DH_FW_VERSION})
+endif()
+if (FIRMWARE_VERSION LESS 181 OR FIRMWARE_VERSION GREATER 65535)
+  message(FATAL_ERROR "FIRMWARE_VERSION ${FIRMWARE_VERSION} out of range 181..65535")
+endif()
+message(STATUS "DeskHop firmware version: ${FIRMWARE_VERSION}")
 
 ## Post-Build Commands
 add_custom_command(

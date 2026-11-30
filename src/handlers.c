@@ -397,6 +397,7 @@ void handle_response_byte_msg(uart_packet_t *packet, device_t *state) {
 /* Process a request to read a firmware package from flash */
 void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     uint16_t other_running_version = packet->data16[0];
+    state->peer_fw_version = other_running_version;
 
     /* Record the other board's presence/liveness first, before any early return
        below, so status reporting stays accurate even during a firmware upgrade. */

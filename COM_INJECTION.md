@@ -11,14 +11,22 @@ modèle mental d'un projet à l'autre.
    └─ tu envoies des commandes ──► parse ──► UART ──► handlers HID ──► injecté ┘
 ```
 
-- La carte **contrôleur** (p. ex. A) est buildée avec `DH_INJECT` → elle expose
-  un port COM en plus du HID. Tu y envoies des commandes.
-- La carte **cible** (p. ex. B) est buildée normalement → **HID uniquement, pas
-  de COM**. Ses handlers `handle_keyboard_uart_msg` / `handle_mouse_abs_uart_msg`
-  injectent tout rapport reçu par UART, indépendamment de la sortie active. Elle
-  doit tout de même tourner **ce firmware** (build normal) : un DeskHop d'origine
-  copierait les déplacements relatifs injectés dans sa position de curseur, et
-  n'envoie pas la présence (PC, clavier, souris) du heartbeat.
+- **Une seule image** `DH_INJECT` pour les deux cartes. Le port COM n'existe que sur
+  la **carte A** (contrôleur) : c'est décidé au démarrage, **avant** l'énumération
+  USB (`cdc_enabled`, `initial_setup()`), à partir du câblage de la carte :
+  l'isolateur pilote `GP13` (RX de A) **et** `GP17` (RX de B) est flottant. Toute
+  autre lecture, y compris une lecture incohérente, donne HID seulement. Le choix
+  ne change plus jusqu'au redémarrage.
+- La **carte B** (cible) n'expose donc **jamais** de port COM, même avec cette image,
+  même au premier démarrage, même en mode config : elle ne peut servir que les
+  descripteurs HID (`desc_configuration_hid` / `_config_hid`). Ses handlers
+  `handle_keyboard_uart_msg` / `handle_mouse_abs_uart_msg` injectent tout rapport
+  reçu par UART, indépendamment de la sortie active. Elle doit tourner **ce
+  firmware** : un DeskHop d'origine copierait les déplacements relatifs injectés
+  dans sa position de curseur, et n'envoie pas la présence (PC, clavier, souris)
+  du heartbeat.
+- La recopie automatique entre cartes est donc sans danger : B peut recevoir
+  l'image `DH_INJECT` de A, il reste HID seulement.
 
 > ⚠️ **Sécurité.** Injecter des frappes arbitraires dans un PC depuis l'autre
 > carte est une capacité puissante (c'est la surface durcie par le commit
@@ -35,16 +43,43 @@ modèle mental d'un projet à l'autre.
 ## 1. Build
 
 ```bash
-# Carte contrôleur (expose le COM + injection)
+# Image des deux cartes (COM sur A seulement)
 cmake -S . -B build-ctrl -DDH_INJECT=ON && cmake --build build-ctrl
 
-# Carte cible (HID uniquement)
+# Image sans aucun COM (DeskHop « classique »)
 cmake -S . -B build && cmake --build build
 ```
 
-Flashe `build-ctrl/deskhop.uf2` sur le contrôleur, `build/deskhop.uf2` sur la
-cible. (Note : les deux images diffèrent — ne compte pas sur le cross-flash
-A↔B pour celle-ci.)
+CI (`.github/workflows/build.yml`, runner `arc-rabbids-deskhop`) : artefact
+`deskhop-<sha>` avec `deskhop-inject.uf2`, `deskhop.uf2` et `SHA256SUMS`.
+
+### Version et recopie A → B
+
+Une carte recopie l'image de l'autre quand l'autre tourne une version **plus
+haute** (heartbeat). La version (uint16 de la metadata) vaut par défaut le nombre
+d'**heures depuis 2026-01-01 UTC au configure** (`DH_FW_VERSION=<n>` pour forcer).
+Elle croît donc à chaque build : flasher A suffit, B suit tout seul (LED de B qui
+clignote pendant la copie, ~1-2 min). Deux builds dans la même heure ont la même
+version : B ne recopie pas le second (`-DDH_FW_VERSION=` pour forcer). Une
+image **plus ancienne** que celle de B, flashée sur A, serait aussitôt écrasée par
+celle de B.
+
+### Flasher sans intervention (`/bootsel`)
+
+Sur A, `/bootsel` répond `bootsel confirm <code>` (code aléatoire, 10 s, un seul
+essai). `/bootsel <code>` relâche tout sur les deux PC (comme `/abort`), répond
+`ok`, puis redémarre A dans le bootloader ROM (lecteur `RPI-RP2` sur le PC A), où
+l'on copie le `.uf2`. Le code à confirmer protège contre un envoi par erreur : ce
+n'est pas une authentification. Quiconque ouvre le port COM sur le PC A peut
+reflasher A, puis B par recopie. Garde-fous : compilé seulement avec `DH_INJECT`,
+port COM sur A seulement, `DISABLE_FW_UPGRADE=1` le coupe (`err bootsel: disabled`),
+refusé pendant une recopie (`err bootsel: firmware copy …`). Côté kiosk, l'agent et
+le trigger refusent toute ligne `/…` venue du réseau.
+
+Outil : `rabbids-deskhop-flash` (dépôt `rabbids-kiosk`, `hid/`). Il contrôle la
+version, envoie `/bootsel`, copie l'image, vérifie `ver=`, puis attend `peer_ver=`.
+Le raccourci **Shift G + Shift D + A** et le bouton **BOOTSEL** restent la voie
+manuelle, et le seul repli si A ne répond plus.
 
 ## 2. Utilisation
 
@@ -124,7 +159,8 @@ rien et répondent toujours en local (même file pleine).
 | `/help` (`/?`) | Référence lisible des commandes (le « contrat d'usage ») |
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
-| `/version` | `DeskHop-inject <n>` (détection de capacités côté script) |
+| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole, 2 depuis `/bootsel`) |
+| `/bootsel [code]` | Redémarre A dans le bootloader USB, en deux temps (voir §1) |
 | `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |
 
 > **`ok` = mis en file, pas « exécuté ».** Une séquence longue se joue à
@@ -136,7 +172,7 @@ rien et répondent toujours en local (même file pleine).
 ```
 /status
 status target=remote queued=12 held_mod=0x01 held_keys=0 held_btn=0x01 dropped=0 \
-       log=on board=a output=a pc_a=up pc_b=up kbd=up mouse=up link=up
+       log=on board=a output=a pc_a=up pc_b=up kbd=up mouse=up link=up ver=7997 peer_ver=7997
 ```
 
 Champs de présence de `/status` :
@@ -144,6 +180,7 @@ Champs de présence de `/status` :
 - `pc_a` / `pc_b` : `up`/`down` = PC présent sur ce port ; `?` = port de l'**autre** carte alors que le lien est coupé (inconnu).
 - `kbd` / `mouse` : un clavier/une souris est branché **en entrée** (sur l'une ou l'autre carte).
 - `link` : heartbeat de l'autre carte frais (`up`) ou non (`down`).
+- `ver` / `peer_ver` : version du firmware de cette carte et de l'autre (heartbeat, 0 = inconnue).
 
 ### Flux d'événements (`/log on`)
 
@@ -230,7 +267,8 @@ coupé — exactement le `?` de `/status` (jamais confondu avec un `down` avér�
 | `src/inject.c` / `src/include/inject.h` | Parser pur + tables ASCII/HID |
 | `src/inject_exec.c` | CDC RX, file de steps, état tenu, `/abort`, émission locale/UART (sous `DH_INJECT`) |
 | `src/handlers.c` | Changement de sortie → `inject_note_output_switch()` |
-| `src/usb_descriptors.c`, `src/include/tusb_config.h` | CDC activé via `DH_HAS_CDC` (= `DH_DEBUG` ou `DH_INJECT`, mutuellement exclusifs) |
+| `src/usb_descriptors.c`, `src/include/tusb_config.h` | CDC compilé via `DH_HAS_CDC` (= `DH_DEBUG` ou `DH_INJECT`, mutuellement exclusifs), servi seulement si `cdc_enabled` |
+| `src/setup.c` | `cdc_permitted()` : double sonde du rôle (A confirmé) avant `tud_init()` |
 | `src/main.c`, `src/include/tasks.h` | Tâche `inject_task` (core0, sous `DH_INJECT`) |
 | `CMakeLists.txt` | Option `DH_INJECT` |
 | `tests/test_inject.c` | Tests du parser (hôte, `cd tests && make`) |
