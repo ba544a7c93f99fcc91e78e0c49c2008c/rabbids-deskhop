@@ -69,6 +69,9 @@ void core1_main() {
         [6] = {.exec = &heartbeat_output_task,   .frequency = _HZ(1)},       // | Output periodic heartbeats
         [7] = {.exec = &identity_capture_task,   .frequency = _HZ(20)},      // | Read a connected keyboard's USB identity
         [8] = {.exec = &identity_send_task,      .frequency = _HZ(500)},     // | Stream captured identity to the other board
+#ifdef DH_INJECT
+        {.exec = &inject_output_request_task,    .frequency = _HZ(100)},     // | Apply a /output request from the COM port
+#endif
     };                                                                       // `----- then go back and repeat forever
     const int NUM_TASKS = ARRAY_SIZE(tasks_core1);
 
