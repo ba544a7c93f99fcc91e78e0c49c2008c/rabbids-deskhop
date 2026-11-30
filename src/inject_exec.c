@@ -37,14 +37,18 @@
 
 #include "inject.h"
 
+#include <pico/bootrom.h>
+#include <pico/rand.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Bumped when a line is refused for backpressure (queue full) or because it was
    too long; surfaced by /status so an operator/script can see dropped input. */
 static uint32_t dropped_lines;
 
-#define INJECT_PROTO_VERSION 1
+/* 2: /bootsel, ver=/peer_ver= in /status, fw= in /version */
+#define INJECT_PROTO_VERSION 2
 #define INJECT_CDC_ITF       0        /* the single CDC/COM interface */
 #define PEER_LINK_TIMEOUT_US 3000000ULL /* heartbeats are 1 Hz; 3 missed = link down */
 
@@ -288,6 +292,99 @@ static void inject_abort(device_t *state) {
     abort_release_try(state);
 }
 
+/* /bootsel: reboot this board (A, the only one with a COM port) into the ROM USB
+   bootloader so the controlling PC can copy a new .uf2, without touching the
+   board. Two steps against a slip: "/bootsel" answers a one-time code valid
+   BOOTSEL_CODE_US, "/bootsel <code>" then reboots. Board B is reached by the
+   usual cross-board copy once A runs a newer version. Compile-time kill-switch:
+   DISABLE_FW_UPGRADE. */
+#define BOOTSEL_CODE_US  10000000ULL /* the code expires after 10 s */
+#define BOOTSEL_DELAY_US 300000ULL   /* let "ok" and the abort releases leave first */
+#define BOOTSEL_MAX_US   1500000ULL  /* never wait longer than this for queues to drain */
+#define BOOTSEL_COPY_GUARD_US 3000000ULL /* a firmware byte served this recently = copy ongoing */
+
+static bool meta_eq(const char *a, const char *lit); /* control-plane word match, below */
+
+static uint32_t bootsel_code;
+static uint64_t bootsel_code_expiry;
+static uint64_t bootsel_at; /* 0 = no reboot scheduled */
+
+static void meta_bootsel(uint8_t itf, const char *arg) {
+    char line[48];
+    uint64_t now = time_us_64();
+
+    if (DISABLE_FW_UPGRADE) {
+        tud_cdc_n_write_str(itf, "err bootsel: disabled at build time (DISABLE_FW_UPGRADE)\r\n");
+        return;
+    }
+    if (global_state.fw.upgrade_in_progress) {
+        tud_cdc_n_write_str(itf, "err bootsel: firmware copy from the other board in progress\r\n");
+        return;
+    }
+    /* B copying OUR image: cutting it would leave B with a half-written flash */
+    if (global_state.fw_served_at != 0 && now - global_state.fw_served_at < BOOTSEL_COPY_GUARD_US) {
+        tud_cdc_n_write_str(itf, "err bootsel: the other board is copying this firmware, retry when peer_ver=ver\r\n");
+        return;
+    }
+
+    while (*arg == ' ' || *arg == '\t')
+        arg++;
+
+    /* B reachable and still on an older version: its copy is about to start (next
+       heartbeat). Refused unless "/bootsel <code> force" (B never copying, e.g.
+       DISABLE_FW_UPGRADE on B). */
+    bool copy_due = peer_link_up() && global_state.peer_fw_version != 0
+                    && global_state.peer_fw_version < global_state._running_fw.version;
+
+    if (*arg == '\0' || *arg == '\r') {
+        do {
+            bootsel_code = get_rand_32();
+        } while (bootsel_code == 0);
+        bootsel_code_expiry = now + BOOTSEL_CODE_US;
+        snprintf(line, sizeof(line), "bootsel confirm %08lx\r\n", (unsigned long)bootsel_code);
+        tud_cdc_n_write_str(itf, line);
+        return;
+    }
+
+    char *end;
+    unsigned long code = strtoul(arg, &end, 16);
+    bool valid = bootsel_code != 0 && now < bootsel_code_expiry && end != arg
+                 && (*end == '\0' || *end == '\r' || *end == ' ') && (uint32_t)code == bootsel_code;
+    bootsel_code = 0; /* one try per code */
+
+    if (!valid) {
+        tud_cdc_n_write_str(itf, "err bootsel: bad or expired code (send /bootsel again)\r\n");
+        return;
+    }
+
+    while (*end == ' ' || *end == '\t')
+        end++;
+    if (copy_due && !meta_eq(end, "force")) {
+        tud_cdc_n_write_str(itf, "err bootsel: the other board has not copied this firmware yet (peer_ver<ver), "
+                                 "retry later or add 'force'\r\n");
+        return;
+    }
+
+    /* Nothing must stay pressed on either PC while we are gone */
+    inject_abort(&global_state);
+    bootsel_at = now + BOOTSEL_DELAY_US;
+    tud_cdc_n_write_str(itf, "ok\r\n");
+}
+
+static void bootsel_task(device_t *state) {
+    uint64_t now = time_us_64();
+    if (bootsel_at == 0 || now < bootsel_at)
+        return;
+    /* The releases must have left for both PCs (local HID queue, UART to B) */
+    bool drained = !abort_release_pending && queue_is_empty(&state->uart_tx_queue)
+                   && queue_is_empty(&state->kbd_queue) && queue_is_empty(&state->mouse_queue);
+    if (abort_release_pending)
+        abort_release_try(state);
+    if (!drained && now < bootsel_at + BOOTSEL_MAX_US)
+        return;
+    reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
+}
+
 /* Called on core1 (set_active_output / handle_output_select_msg). */
 void inject_note_output_switch(void) {
     output_switched = true;
@@ -491,8 +588,11 @@ static void meta_help(uint8_t itf) {
         "  target <local|remote>          where to inject (default remote);\r\n"
         "                                 switching releases what is held\r\n"
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
-        "control: /help /contract /status /version /log on|off /abort\r\n"
+        "control: /help /contract /status /version /log on|off /abort /bootsel\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
+        "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> [force] (10 s)\r\n"
+        "  reboots this board into the USB bootloader (RPI-RP2) to copy a new .uf2;\r\n"
+        "  refused while the other board copies (or has yet to copy) this firmware\r\n"
         "  'ok' = queued (poll /status for drain). 'err pinned' = a key reserved\r\n"
         "  to the other PC (key_routing.conf). /log on streams events:\r\n"
         "  evt switch output=a|b | evt pc port=a|b state=up|down | evt kbd|mouse|link state=..\r\n");
@@ -535,10 +635,11 @@ static void meta_status(uint8_t itf) {
         if (held_keys[i])
             nkeys++;
 
-    char line[224];
+    char line[256];
     snprintf(line, sizeof(line),
              "status target=%s queued=%u held_mod=0x%02X held_keys=%u held_btn=0x%02X "
-             "dropped=%lu log=%s board=%c output=%c pc_a=%s pc_b=%s kbd=%s mouse=%s link=%s\r\n",
+             "dropped=%lu log=%s board=%c output=%c pc_a=%s pc_b=%s kbd=%s mouse=%s link=%s "
+             "ver=%u peer_ver=%u\r\n",
              cur_target == INJECT_TARGET_REMOTE ? "remote" : "local",
              (unsigned)ring_count(), (unsigned)held_mod, (unsigned)nkeys,
              (unsigned)held_btn, (unsigned long)dropped_lines,
@@ -547,7 +648,8 @@ static void meta_status(uint8_t itf) {
              global_state.active_output == OUTPUT_A ? 'a' : 'b',
              pc_token(OUTPUT_A), pc_token(OUTPUT_B),
              any_kbd() ? "up" : "down", any_mouse() ? "up" : "down",
-             peer_link_up() ? "up" : "down");
+             peer_link_up() ? "up" : "down",
+             (unsigned)global_state._running_fw.version, (unsigned)global_state.peer_fw_version);
     tud_cdc_n_write_str(itf, line);
 }
 
@@ -565,6 +667,8 @@ static bool inject_meta(uint8_t itf, const char *line) {
     } else if (meta_eq(c, "status")) {
         sync_output_switch();
         meta_status(itf);
+    } else if (meta_eq(c, "bootsel")) {
+        meta_bootsel(itf, c + 7); /* past "bootsel" */
     } else if (meta_eq(c, "abort")) {
         inject_abort(&global_state);
         tud_cdc_n_write_str(itf, "ok\r\n");
@@ -587,7 +691,8 @@ static bool inject_meta(uint8_t itf, const char *line) {
         }
     } else if (meta_eq(c, "version")) {
         char line2[48];
-        snprintf(line2, sizeof(line2), "DeskHop-inject %d\r\n", INJECT_PROTO_VERSION);
+        snprintf(line2, sizeof(line2), "DeskHop-inject %d fw=%u\r\n", INJECT_PROTO_VERSION,
+                 (unsigned)global_state._running_fw.version);
         tud_cdc_n_write_str(itf, line2);
     } else {
         tud_cdc_n_write_str(itf, "err unknown control command (try /help)\r\n");
@@ -607,6 +712,14 @@ static void inject_handle_line(uint8_t itf) {
 
     /* Control plane (/help, /status, ...) answers locally and injects nothing. */
     if (inject_meta(itf, line)) {
+        linelen = 0;
+        return;
+    }
+
+    /* /bootsel accepted: nothing more is admitted until the reboot */
+    if (bootsel_at != 0) {
+        tud_cdc_n_write_str(itf, "err bootsel pending\r\n");
+        tud_cdc_n_write_flush(itf);
         linelen = 0;
         return;
     }
@@ -646,6 +759,10 @@ static void inject_handle_line(uint8_t itf) {
 void tud_cdc_rx_cb(uint8_t itf) {
     uint8_t buf[64];
     uint32_t count = tud_cdc_n_read(itf, buf, sizeof(buf));
+
+    /* Defense in depth: never reached without a CDC interface, ignored anyway */
+    if (!global_state.cdc_enabled)
+        return;
 
     for (uint32_t i = 0; i < count; i++) {
         char ch = (char)buf[i];
@@ -755,6 +872,15 @@ static void inject_log_task(void) {
 
 /* Scheduler task: emit queued steps, honoring inter-step spacing and delays. */
 void inject_task(device_t *state) {
+    /* No COM port on this board (B, or role not confirmed): nothing to do */
+    if (!state->cdc_enabled)
+        return;
+
+    /* Reboot pending: no more steps, only the releases already queued by the abort */
+    if (bootsel_at != 0) {
+        bootsel_task(state);
+        return;
+    }
     sync_output_switch();
     abort_release_try(state);
     inject_log_task(); /* presence/switch events are not rate-limited by the step gate */

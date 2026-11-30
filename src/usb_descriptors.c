@@ -250,105 +250,102 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
 #define EPNUM_MSC_OUT    0x04
 #define EPNUM_MSC_IN     0x84
 
-#ifndef DH_HAS_CDC
+/* Interface counts and lengths without any CDC: always built, and the only
+   descriptors a board without cdc_enabled (board B, or a DH_INJECT board whose
+   role probe is not positively A) can ever serve. */
+#define ITF_NUM_TOTAL_HID        2
+#define ITF_NUM_TOTAL_CONFIG_HID 4
+#define CONFIG_LEN_HID     (TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN)
+#define CONFIG_LEN_CFG_HID (TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN + TUD_MSC_DESC_LEN)
 
-#define ITF_NUM_TOTAL 2
-#define ITF_NUM_TOTAL_CONFIG 4
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN)
-#define CONFIG_TOTAL_LEN_CFG (TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN + TUD_MSC_DESC_LEN)
-
-#else
+#ifdef DH_HAS_CDC
 /* CDC uses 2 interfaces (control + data). In normal mode, place it right after
    the 2 HID interfaces (at 2, 3). In config mode, place it after HID_VENDOR (2)
    and MSC (3), so at 4, 5. */
 #define ITF_NUM_CDC 2
 #define ITF_NUM_CDC_CONFIG 4
-#define ITF_NUM_TOTAL 4
-#define ITF_NUM_TOTAL_CONFIG 6
-
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN + TUD_CDC_DESC_LEN)
-#define CONFIG_TOTAL_LEN_CFG (TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN + TUD_MSC_DESC_LEN + TUD_CDC_DESC_LEN)
 
 #define EPNUM_CDC_NOTIF  0x85
 #define EPNUM_CDC_OUT    0x06
 #define EPNUM_CDC_IN     0x86
-
 #endif
 
+/* Keyboard + mouse HID interfaces, common to every configuration */
+#define DESC_HID_KBD_MOUSE                                                      \
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID,                                             \
+                       STRID_PRODUCT,                                           \
+                       HID_ITF_PROTOCOL_KEYBOARD,                               \
+                       sizeof(desc_hid_report),                                 \
+                       EPNUM_HID,                                               \
+                       CFG_TUD_HID_EP_BUFSIZE,                                  \
+                       1),                                                      \
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID_REL_M,                                       \
+                       STRID_MOUSE,                                             \
+                       HID_ITF_PROTOCOL_NONE,                                   \
+                       sizeof(desc_hid_report_relmouse),                        \
+                       EPNUM_HID_REL_M,                                         \
+                       CFG_TUD_HID_EP_BUFSIZE,                                  \
+                       1)
 
-uint8_t const desc_configuration[] = {
+/* Config mode extras: vendor HID (web config) + mass storage */
+#define DESC_CONFIG_EXTRAS                                                      \
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID_VENDOR,                                      \
+                       STRID_VENDOR,                                            \
+                       HID_ITF_PROTOCOL_NONE,                                   \
+                       sizeof(desc_hid_report_vendor),                          \
+                       EPNUM_HID_VENDOR,                                        \
+                       CFG_TUD_HID_EP_BUFSIZE,                                  \
+                       1),                                                      \
+    TUD_MSC_DESCRIPTOR(ITF_NUM_MSC,                                             \
+                       STRID_DISK,                                              \
+                       EPNUM_MSC_OUT,                                           \
+                       EPNUM_MSC_IN,                                            \
+                       64)
+
+uint8_t const desc_configuration_hid[] = {
     // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, CONFIG_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_HID, 0, CONFIG_LEN_HID, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
+    DESC_HID_KBD_MOUSE,
+};
 
-    // Interface number, string index, protocol, report descriptor len, EP In address, size & polling interval
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID,
-                       STRID_PRODUCT,
-                       HID_ITF_PROTOCOL_KEYBOARD,
-                       sizeof(desc_hid_report),
-                       EPNUM_HID,
-                       CFG_TUD_HID_EP_BUFSIZE,
-                       1),
+uint8_t const desc_configuration_config_hid[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_CONFIG_HID, 0, CONFIG_LEN_CFG_HID, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
+    DESC_HID_KBD_MOUSE,
+    DESC_CONFIG_EXTRAS,
+};
 
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID_REL_M,
-                       STRID_MOUSE,
-                       HID_ITF_PROTOCOL_NONE,
-                       sizeof(desc_hid_report_relmouse),
-                       EPNUM_HID_REL_M,
-                       CFG_TUD_HID_EP_BUFSIZE,
-                       1),
 #ifdef DH_HAS_CDC
+uint8_t const desc_configuration_cdc[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_HID + 2, 0, CONFIG_LEN_HID + TUD_CDC_DESC_LEN,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
+    DESC_HID_KBD_MOUSE,
     // Interface number, string index, EP notification address and size, EP data address (out, in) and size.
     TUD_CDC_DESCRIPTOR(
         ITF_NUM_CDC, STRID_DEBUG, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, CFG_TUD_CDC_EP_BUFSIZE),
-#endif
 };
 
-uint8_t const desc_configuration_config[] = {
-    // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_CONFIG, 0, CONFIG_TOTAL_LEN_CFG, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
-
-    // Interface number, string index, protocol, report descriptor len, EP In address, size & polling interval
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID,
-                       STRID_PRODUCT,
-                       HID_ITF_PROTOCOL_KEYBOARD,
-                       sizeof(desc_hid_report),
-                       EPNUM_HID,
-                       CFG_TUD_HID_EP_BUFSIZE,
-                       1),
-
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID_REL_M,
-                       STRID_MOUSE,
-                       HID_ITF_PROTOCOL_NONE,
-                       sizeof(desc_hid_report_relmouse),
-                       EPNUM_HID_REL_M,
-                       CFG_TUD_HID_EP_BUFSIZE,
-                       1),
-
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID_VENDOR,
-                       STRID_VENDOR,
-                       HID_ITF_PROTOCOL_NONE,
-                       sizeof(desc_hid_report_vendor),
-                       EPNUM_HID_VENDOR,
-                       CFG_TUD_HID_EP_BUFSIZE,
-                       1),
-
-    TUD_MSC_DESCRIPTOR(ITF_NUM_MSC,
-                       STRID_DISK,
-                       EPNUM_MSC_OUT,
-                       EPNUM_MSC_IN,
-                       64),
-#ifdef DH_HAS_CDC
-    // Interface number, string index, EP notification address and size, EP data address (out, in) and size.
+uint8_t const desc_configuration_config_cdc[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_CONFIG_HID + 2, 0, CONFIG_LEN_CFG_HID + TUD_CDC_DESC_LEN,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
+    DESC_HID_KBD_MOUSE,
+    DESC_CONFIG_EXTRAS,
     TUD_CDC_DESCRIPTOR(
         ITF_NUM_CDC_CONFIG, STRID_DEBUG, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, CFG_TUD_CDC_EP_BUFSIZE),
-#endif
 };
+#endif
 
+// Invoked when received GET CONFIGURATION DESCRIPTOR
+// Application return pointer to descriptor
+// Descriptor contents must exist long enough for transfer to complete
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index; // for multiple configurations
 
-    if (global_state.config_mode_active)
-        return desc_configuration_config;
-    else
-        return desc_configuration;
+#ifdef DH_HAS_CDC
+    /* cdc_enabled is decided once in initial_setup(), before tud_init(): a board
+       that is not it never serves a descriptor with a CDC interface, not even
+       for the first enumeration. */
+    if (global_state.cdc_enabled)
+        return global_state.config_mode_active ? desc_configuration_config_cdc : desc_configuration_cdc;
+#endif
+    return global_state.config_mode_active ? desc_configuration_config_hid : desc_configuration_hid;
 }

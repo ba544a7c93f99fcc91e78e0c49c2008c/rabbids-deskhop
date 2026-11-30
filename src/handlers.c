@@ -358,6 +358,9 @@ void handle_request_byte_msg(uart_packet_t *packet, device_t *state) {
     if (address >= STAGING_IMAGE_SIZE)
         return;
 
+    /* The other board is copying our image: /bootsel must not cut it short */
+    state->fw_served_at = time_us_64();
+
     /* Add requested data to bytes 4-7 in the packet and return it with a different type */
     uint32_t data = *(uint32_t *)&ADDR_FW_RUNNING[address];
     packet->data32[1] = data;
@@ -397,6 +400,7 @@ void handle_response_byte_msg(uart_packet_t *packet, device_t *state) {
 /* Process a request to read a firmware package from flash */
 void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     uint16_t other_running_version = packet->data16[0];
+    state->peer_fw_version = other_running_version;
 
     /* Record the other board's presence/liveness first, before any early return
        below, so status reporting stays accurate even during a firmware upgrade. */
