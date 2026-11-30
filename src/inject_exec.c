@@ -300,6 +300,10 @@ static void inject_abort(device_t *state) {
    DISABLE_FW_UPGRADE. */
 #define BOOTSEL_CODE_US  10000000ULL /* the code expires after 10 s */
 #define BOOTSEL_DELAY_US 300000ULL   /* let "ok" and the abort releases leave first */
+#define BOOTSEL_MAX_US   1500000ULL  /* never wait longer than this for queues to drain */
+#define BOOTSEL_COPY_GUARD_US 3000000ULL /* a firmware byte served this recently = copy ongoing */
+
+static bool meta_eq(const char *a, const char *lit); /* control-plane word match, below */
 
 static uint32_t bootsel_code;
 static uint64_t bootsel_code_expiry;
@@ -317,9 +321,20 @@ static void meta_bootsel(uint8_t itf, const char *arg) {
         tud_cdc_n_write_str(itf, "err bootsel: firmware copy from the other board in progress\r\n");
         return;
     }
+    /* B copying OUR image: cutting it would leave B with a half-written flash */
+    if (global_state.fw_served_at != 0 && now - global_state.fw_served_at < BOOTSEL_COPY_GUARD_US) {
+        tud_cdc_n_write_str(itf, "err bootsel: the other board is copying this firmware, retry when peer_ver=ver\r\n");
+        return;
+    }
 
     while (*arg == ' ' || *arg == '\t')
         arg++;
+
+    /* B reachable and still on an older version: its copy is about to start (next
+       heartbeat). Refused unless "/bootsel <code> force" (B never copying, e.g.
+       DISABLE_FW_UPGRADE on B). */
+    bool copy_due = peer_link_up() && global_state.peer_fw_version != 0
+                    && global_state.peer_fw_version < global_state._running_fw.version;
 
     if (*arg == '\0' || *arg == '\r') {
         do {
@@ -342,6 +357,14 @@ static void meta_bootsel(uint8_t itf, const char *arg) {
         return;
     }
 
+    while (*end == ' ' || *end == '\t')
+        end++;
+    if (copy_due && !meta_eq(end, "force")) {
+        tud_cdc_n_write_str(itf, "err bootsel: the other board has not copied this firmware yet (peer_ver<ver), "
+                                 "retry later or add 'force'\r\n");
+        return;
+    }
+
     /* Nothing must stay pressed on either PC while we are gone */
     inject_abort(&global_state);
     bootsel_at = now + BOOTSEL_DELAY_US;
@@ -349,12 +372,16 @@ static void meta_bootsel(uint8_t itf, const char *arg) {
 }
 
 static void bootsel_task(device_t *state) {
-    if (bootsel_at == 0 || time_us_64() < bootsel_at)
+    uint64_t now = time_us_64();
+    if (bootsel_at == 0 || now < bootsel_at)
         return;
-    if (abort_release_pending) {
+    /* The releases must have left for both PCs (local HID queue, UART to B) */
+    bool drained = !abort_release_pending && queue_is_empty(&state->uart_tx_queue)
+                   && queue_is_empty(&state->kbd_queue) && queue_is_empty(&state->mouse_queue);
+    if (abort_release_pending)
         abort_release_try(state);
+    if (!drained && now < bootsel_at + BOOTSEL_MAX_US)
         return;
-    }
     reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
 }
 
@@ -563,8 +590,9 @@ static void meta_help(uint8_t itf) {
         "button: left|right|middle   mods: ctrl(primary) shift alt gui(win|cmd), joined with +\r\n"
         "control: /help /contract /status /version /log on|off /abort /bootsel\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
-        "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> (10 s) reboots\r\n"
-        "  this board into the USB bootloader (RPI-RP2) to copy a new .uf2\r\n"
+        "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> [force] (10 s)\r\n"
+        "  reboots this board into the USB bootloader (RPI-RP2) to copy a new .uf2;\r\n"
+        "  refused while the other board copies (or has yet to copy) this firmware\r\n"
         "  'ok' = queued (poll /status for drain). 'err pinned' = a key reserved\r\n"
         "  to the other PC (key_routing.conf). /log on streams events:\r\n"
         "  evt switch output=a|b | evt pc port=a|b state=up|down | evt kbd|mouse|link state=..\r\n");
@@ -684,6 +712,14 @@ static void inject_handle_line(uint8_t itf) {
 
     /* Control plane (/help, /status, ...) answers locally and injects nothing. */
     if (inject_meta(itf, line)) {
+        linelen = 0;
+        return;
+    }
+
+    /* /bootsel accepted: nothing more is admitted until the reboot */
+    if (bootsel_at != 0) {
+        tud_cdc_n_write_str(itf, "err bootsel pending\r\n");
+        tud_cdc_n_write_flush(itf);
         linelen = 0;
         return;
     }
@@ -840,7 +876,11 @@ void inject_task(device_t *state) {
     if (!state->cdc_enabled)
         return;
 
-    bootsel_task(state);
+    /* Reboot pending: no more steps, only the releases already queued by the abort */
+    if (bootsel_at != 0) {
+        bootsel_task(state);
+        return;
+    }
     sync_output_switch();
     abort_release_try(state);
     inject_log_task(); /* presence/switch events are not rate-limited by the step gate */

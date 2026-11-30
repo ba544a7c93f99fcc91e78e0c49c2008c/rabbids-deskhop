@@ -51,13 +51,16 @@ cmake -S . -B build && cmake --build build
 ```
 
 CI (`.github/workflows/build.yml`, runner `arc-rabbids-deskhop`) : artefact
-`deskhop-<sha>` avec `deskhop-inject.uf2`, `deskhop.uf2` et `SHA256SUMS`.
+`deskhop-<sha>` avec `deskhop-inject.uf2` et `SHA256SUMS`. L'image sans COM n'est
+pas publiée : sur la même échelle de version, elle se propagerait par recopie et
+supprimerait le port COM de A, donc le flash à distance.
 
 ### Version et recopie A → B
 
 Une carte recopie l'image de l'autre quand l'autre tourne une version **plus
 haute** (heartbeat). La version (uint16 de la metadata) vaut par défaut le nombre
-d'**heures depuis 2026-01-01 UTC au configure** (`DH_FW_VERSION=<n>` pour forcer).
+d'**heures depuis 2026-01-01 UTC au build** (calculée par `misc/crc32.py` à chaque édition
+de liens, même en build incrémental ; `DH_FW_VERSION=<n>` pour forcer).
 Elle croît donc à chaque build : flasher A suffit, B suit tout seul (LED de B qui
 clignote pendant la copie, ~1-2 min). Deux builds dans la même heure ont la même
 version : B ne recopie pas le second (`-DDH_FW_VERSION=` pour forcer). Une
@@ -69,11 +72,18 @@ celle de B.
 Sur A, `/bootsel` répond `bootsel confirm <code>` (code aléatoire, 10 s, un seul
 essai). `/bootsel <code>` relâche tout sur les deux PC (comme `/abort`), répond
 `ok`, puis redémarre A dans le bootloader ROM (lecteur `RPI-RP2` sur le PC A), où
-l'on copie le `.uf2`. Le code à confirmer protège contre un envoi par erreur : ce
+l'on copie le `.uf2`. Entre `ok` et le redémarrage, toute ligne est refusée
+(`err bootsel pending`) et le redémarrage attend que les relâchements soient partis
+vers les deux PC (1,5 s au plus). Le code à confirmer protège contre un envoi par erreur : ce
 n'est pas une authentification. Quiconque ouvre le port COM sur le PC A peut
 reflasher A, puis B par recopie. Garde-fous : compilé seulement avec `DH_INJECT`,
 port COM sur A seulement, `DISABLE_FW_UPGRADE=1` le coupe (`err bootsel: disabled`),
-refusé pendant une recopie (`err bootsel: firmware copy …`). Côté kiosk, l'agent et
+refusé pendant une recopie dans les deux sens : A reçoit (`err bootsel: firmware copy …`)
+ou B lit l'image de A depuis moins de 3 s (`err bootsel: the other board is copying …`).
+C'est aussi refusé quand B est joignable mais encore sur une version plus ancienne
+(`peer_ver<ver`), car sa copie va démarrer ; `/bootsel <code> force` passe outre, par
+exemple pour un B qui ne recopie jamais. Côté B, une copie sans réponse depuis 3 s est
+abandonnée puis reprise depuis zéro au heartbeat suivant (le CRC final protège). Côté kiosk, l'agent et
 le trigger refusent toute ligne `/…` venue du réseau.
 
 Outil : `rabbids-deskhop-flash` (dépôt `rabbids-kiosk`, `hid/`). Il contrôle la

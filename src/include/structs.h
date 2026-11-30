@@ -65,6 +65,7 @@ typedef struct {
     uint16_t version;
     bool byte_done;           // Has the byte been successfully transferred
     bool upgrade_in_progress; // True if firmware transfer from the other box is in progress
+    uint64_t requested_at;    // time_us_64() of the last byte request (stall detection)
 } fw_upgrade_state_t;
 
 /* USB identity (VID/PID/strings) captured from a connected device and replicated
@@ -174,6 +175,7 @@ typedef struct {
     uint8_t  peer_present_flags; // bit0 = its PC up, bit1 = keyboard, bit2 = mouse
     uint64_t peer_last_seen;     // time_us_64() of the last heartbeat received
     uint16_t peer_fw_version;    // firmware version the other board runs (heartbeat), 0 = unknown
+    uint64_t fw_served_at;       // time_us_64() of the last firmware byte served to the other board
 
     /* COM (CDC) interface allowed on this board. Decided once in initial_setup(),
        before tud_init(), never changed afterwards: only a DH_INJECT board that

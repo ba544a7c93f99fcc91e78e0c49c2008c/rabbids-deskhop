@@ -204,9 +204,23 @@ void process_hid_queue_task(device_t *state) {
 }
 
 /* Task that handles copying firmware from the other device to ours */
+#define FW_COPY_STALL_US 3000000ULL /* no answer for 3 s: the other board went away */
+
 void firmware_upgrade_task(device_t *state) {
-    if (!state->fw.upgrade_in_progress || !state->fw.byte_done)
+    if (!state->fw.upgrade_in_progress)
         return;
+
+    /* The other board stopped answering mid-copy (rebooted, unplugged, bootloader):
+       drop the copy so the next heartbeat restarts it from address 0. Without this
+       we'd wait forever on byte_done and keep a half-written image in flash. The
+       final CRC check still guards against any mixed image. */
+    if (!state->fw.byte_done) {
+        if (time_us_64() - state->fw.requested_at > FW_COPY_STALL_US) {
+            state->fw.upgrade_in_progress = false;
+            state->fw.address = 0;
+        }
+        return;
+    }
 
     if (queue_is_full(&state->uart_tx_queue))
         return;
@@ -238,6 +252,7 @@ void firmware_upgrade_task(device_t *state) {
         return;
     }
 
+    state->fw.requested_at = time_us_64();
     request_byte(state, state->fw.address);
 }
 
