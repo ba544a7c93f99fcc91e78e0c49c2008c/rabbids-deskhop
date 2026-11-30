@@ -1,9 +1,9 @@
 # Déclaration de build lue par le scan homelab-iac (scripts/build_scan.py).
-# Le workflow reste .github/workflows/build.yml (runs-on: arc-rabbids-deskhop).
+# Le workflow reste .github/workflows/build.yml (runs-on: docker-rabbids-deskhop).
 # Pas de template ci-templates pico-sdk : recette cmake inline dans le workflow.
 component: firmware
 path: .
-profile: standard
+profile: docker
 outputs:
   - type: release
     name: firmware
