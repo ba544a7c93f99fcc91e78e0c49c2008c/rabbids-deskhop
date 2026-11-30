@@ -35,7 +35,7 @@ jobs:
       shell: bash
       run: |
         apt-get update -qq
-        apt-get install -y -qq --no-install-recommends ca-certificates curl python3 git >/dev/null
+        apt-get install -y -qq --no-install-recommends ca-certificates curl python3 git xz-utils >/dev/null
 
     - name: Checkout
       uses: actions/checkout@v4
@@ -53,15 +53,16 @@ jobs:
       run: |
         set -euo pipefail
         mkdir -p ~/opt/bin && cd ~/opt
-        # Extraction par python3 (lzma/gzip intégrés) : l'image runner n'a pas forcément xz
-        untar() { python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode="r|*").extractall(filter="fully_trusted")'; }
-        curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" | untar
-        curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/${ARM_TOOLCHAIN}/binrel/arm-gnu-toolchain-${ARM_TOOLCHAIN}-x86_64-arm-none-eabi.tar.xz" | untar
+        # tar (xz-utils installé ci-dessus) : l'extraction en flux de python tarfile
+        # échoue sur les liens physiques de l'archive arm-gnu-toolchain
+        untar() { curl -fsSL -o archive "$1" && tar -xf archive && rm archive; }
+        untar "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+        untar "https://developer.arm.com/-/media/Files/downloads/gnu/${ARM_TOOLCHAIN}/binrel/arm-gnu-toolchain-${ARM_TOOLCHAIN}-x86_64-arm-none-eabi.tar.xz"
         curl -fsSL -o ninja.zip "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-linux.zip"
         python3 -c 'import zipfile; zipfile.ZipFile("ninja.zip").extractall("bin")'
         chmod +x bin/ninja && rm ninja.zip
         # Compilateur hôte (pioasm, elf2uf2 du pico-sdk) : l'image runner n'a pas de gcc
-        curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" | untar
+        untar "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz"
         printf '#!/bin/sh\nexec %s/zig-linux-x86_64-%s/zig cc "$@"\n' "$HOME/opt" "$ZIG_VERSION" > bin/cc
         printf '#!/bin/sh\nexec %s/zig-linux-x86_64-%s/zig c++ "$@"\n' "$HOME/opt" "$ZIG_VERSION" > bin/c++
         chmod +x bin/cc bin/c++
