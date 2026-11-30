@@ -1,48 +1,87 @@
+# Build de l'image DH_INJECT (les deux cartes, COM sur A seulement) sur le
+# scale set ARC arc-rabbids-deskhop du cluster k3s lab (déclaré par
+# .homelab/firmware.yaml, généré par le scan de homelab-iac).
+# Runner non root, sans apt : cmake + arm-gnu-toolchain téléchargés en espace
+# utilisateur et mis en cache. disk/disk.img est versionné (pas de mkdosfs/mount).
 name: Build
 
 on:
   push:
-    branches:
-      - main
-  pull_request:
-    branches: 
-      - main
+    branches: ["**"]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_VERSION: 3.31.6
+  ARM_TOOLCHAIN: 14.2.rel1
+  NINJA_VERSION: 1.12.1
+  ZIG_VERSION: 0.13.0
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: arc-rabbids-deskhop
+    timeout-minutes: 30
     steps:
-
-    - name: Install build deps
-      shell: bash
-      run: |
-        sudo apt-get install -y \
-          gcc-arm-none-eabi \
-          libnewlib-arm-none-eabi \
-          dosfstools
-
     - name: Checkout
       uses: actions/checkout@v4
 
-    - name: Render webconfig
-      shell: bash
-      working-directory: webconfig
-      run: make
-    
-    - name: Build disk image
-      shell: bash
-      working-directory: disk
-      run: ./create.sh
+    - name: Cache toolchains
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/opt
+        key: toolchains-cmake${{ env.CMAKE_VERSION }}-arm${{ env.ARM_TOOLCHAIN }}-ninja${{ env.NINJA_VERSION }}-zig${{ env.ZIG_VERSION }}
 
-    - name: Build firmware
+    - name: Install toolchains
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        cmake -S . -B build
-        cmake --build build
+        set -euo pipefail
+        mkdir -p ~/opt/bin && cd ~/opt
+        # Extraction par python3 (lzma/gzip intégrés) : l'image runner n'a pas forcément xz
+        untar() { python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode="r|*").extractall(filter="fully_trusted")'; }
+        curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" | untar
+        curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/${ARM_TOOLCHAIN}/binrel/arm-gnu-toolchain-${ARM_TOOLCHAIN}-x86_64-arm-none-eabi.tar.xz" | untar
+        curl -fsSL -o ninja.zip "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-linux.zip"
+        python3 -c 'import zipfile; zipfile.ZipFile("ninja.zip").extractall("bin")'
+        chmod +x bin/ninja && rm ninja.zip
+        # Compilateur hôte (pioasm, elf2uf2 du pico-sdk) : l'image runner n'a pas de gcc
+        curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" | untar
+        printf '#!/bin/sh\nexec %s/zig-linux-x86_64-%s/zig cc "$@"\n' "$HOME/opt" "$ZIG_VERSION" > bin/cc
+        printf '#!/bin/sh\nexec %s/zig-linux-x86_64-%s/zig c++ "$@"\n' "$HOME/opt" "$ZIG_VERSION" > bin/c++
+        chmod +x bin/cc bin/c++
+
+    - name: Toolchain PATH
+      shell: bash
+      run: |
+        echo "$HOME/opt/bin" >> "$GITHUB_PATH"
+        echo "$HOME/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+        echo "$HOME/opt/arm-gnu-toolchain-${ARM_TOOLCHAIN}-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+
+    - name: Build firmware (controller, DH_INJECT)
+      shell: bash
+      run: |
+        cmake -G Ninja -S . -B build-ctrl -DDH_INJECT=ON
+        cmake --build build-ctrl
+
+    - name: Checksums
+      shell: bash
+      run: |
+        # Seule l'image DH_INJECT est publiée : elle sert aux deux cartes (COM sur A
+        # seulement). L'image sans COM, sur la même échelle de version, se propagerait
+        # par recopie et couperait le flash à distance.
+        mkdir -p dist
+        cp build-ctrl/deskhop.uf2 dist/deskhop-inject.uf2
+        (cd dist && sha256sum *.uf2 > SHA256SUMS && cat SHA256SUMS)
 
     - name: Publish artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: deskhop-gha-${{ github.run_number }}
-        path: build/deskhop.uf2
+        name: deskhop-${{ github.sha }}
+        path: dist/
