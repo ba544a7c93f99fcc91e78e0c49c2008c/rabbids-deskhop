@@ -206,6 +206,11 @@ static void seg_line(hz_seg_t *s, float x0, float y0, float x3, float y3) {
     s->y3 = y3;
 }
 
+/* Clamp v into the closed interval between 0 and end (either sign). */
+static float in_span(float v, float end) {
+    return end >= 0.0f ? clampf(v, 0.0f, end) : clampf(v, end, 0.0f);
+}
+
 static void add_correction(hz_path_t *p, hz_rng_t *r, float fx, float fy, float tx, float ty) {
     hz_seg_t *s = &p->seg[p->nseg++];
     seg_line(s, fx, fy, tx, ty);
@@ -225,19 +230,24 @@ void hz_path_plan(hz_path_t *p, hz_rng_t *r, int32_t dx, int32_t dy) {
     float ux = (float)dx / d, uy = (float)dy / d; /* direction */
     float nx = -uy, ny = ux;                      /* its normal */
 
-    /* Primary sub-movement endpoint: ~94 % of the way (15 % overshoot past
-       300 px), a little off the line. Short moves are aimed directly. */
+    /* Every point of the path stays inside the box spanned by the start and
+       the target, and each axis only moves towards the target (enforced again
+       tick by tick in hz_path_next). The host clamps the cursor at the screen
+       edge: an overshoot or a bulge past it would be lost while the correction
+       still "gives it back", so the cursor would end off target (and a big
+       move into a corner would no longer reach the corner). Hence no overshoot
+       (remote-hid has one, 15 % past 300 px): the primary sub-movement lands
+       short, at ~94 %, slightly off the line, then a correction finishes. */
     float a = 1.0f, lat = 0.0f;
     if (d >= 25.0f) {
-        if (d > 300.0f && hz_uniform(r, 0.0f, 1.0f) < 0.15f)
-            a = hz_uniform(r, 1.02f, 1.06f);
-        else
-            a = clampf(0.94f + 0.03f * hz_normal(r), 0.86f, 1.0f);
+        a   = clampf(0.94f + 0.03f * hz_normal(r), 0.86f, 0.99f);
         lat = clampf(0.01f * d * hz_normal(r), -0.02f * d, 0.02f * d);
     }
-    float px = a * d * ux + lat * nx, py = a * d * uy + lat * ny;
+    float px = in_span(a * d * ux + lat * nx, (float)dx);
+    float py = in_span(a * d * uy + lat * ny, (float)dy);
 
-    /* Curved path: both inner control points pushed to the same side */
+    /* Curved path: both inner control points pushed to the same side, kept
+       in the box (a Bezier stays in the hull of its control points) */
     float c1 = clampf(0.08f * d * hz_normal(r), -0.15f * d, 0.15f * d);
     float c2 = c1 * hz_uniform(r, 0.3f, 0.9f);
     float k1 = hz_uniform(r, 0.2f, 0.4f), k2 = hz_uniform(r, 0.6f, 0.8f);
@@ -245,10 +255,10 @@ void hz_path_plan(hz_path_t *p, hz_rng_t *r, int32_t dx, int32_t dy) {
     hz_seg_t *s = &p->seg[p->nseg++];
     s->x0 = 0.0f;
     s->y0 = 0.0f;
-    s->x1 = px * k1 + nx * c1;
-    s->y1 = py * k1 + ny * c1;
-    s->x2 = px * k2 + nx * c2;
-    s->y2 = py * k2 + ny * c2;
+    s->x1 = in_span(px * k1 + nx * c1, px);
+    s->y1 = in_span(py * k1 + ny * c1, py);
+    s->x2 = in_span(px * k2 + nx * c2, px);
+    s->y2 = in_span(py * k2 + ny * c2, py);
     s->x3 = px;
     s->y3 = py;
     s->dur_ms   = hz_fitts_ms(r, a * d);
@@ -263,8 +273,9 @@ void hz_path_plan(hz_path_t *p, hz_rng_t *r, int32_t dx, int32_t dy) {
     float e  = hypotf(tx - px, ty - py);
     if (e >= 0.5f) {
         if (e >= 4.0f && hz_uniform(r, 0.0f, 1.0f) < 0.10f) {
-            /* first correction misses a little, a second one lands */
-            float mx = tx + 0.25f * e * hz_normal(r), my = ty + 0.25f * e * hz_normal(r);
+            /* first correction stops short, a second one lands */
+            float k  = hz_uniform(r, 0.6f, 0.9f);
+            float mx = px + k * (tx - px), my = py + k * (ty - py);
             add_correction(p, r, px, py, mx, my);
             add_correction(p, r, mx, my, tx, ty);
         } else {
@@ -325,6 +336,13 @@ bool hz_path_next(hz_path_t *p, int16_t *ox, int16_t *oy, uint32_t *wait_ms) {
             iy = p->dy;
         }
     }
+
+    /* monotone per axis (see hz_path_plan): never back away from the target,
+       never past it; an axis with nothing to do stays still */
+    ix = p->dx >= 0 ? (ix < p->ex ? p->ex : (ix > p->dx ? p->dx : ix))
+                    : (ix > p->ex ? p->ex : (ix < p->dx ? p->dx : ix));
+    iy = p->dy >= 0 ? (iy < p->ey ? p->ey : (iy > p->dy ? p->dy : iy))
+                    : (iy > p->ey ? p->ey : (iy < p->dy ? p->dy : iy));
 
     int32_t ddx = ix - p->ex, ddy = iy - p->ey;
     /* the HID report carries int16 deltas */

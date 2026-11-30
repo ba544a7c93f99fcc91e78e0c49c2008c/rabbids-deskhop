@@ -579,15 +579,30 @@ static void type_h(const char *text) {
 
 /* Humanized expansion. Same reports as the raw one, human timings; moves and
    scrolls become one generator slot each. */
+static bool inject_exec_cmd_h_body(const inject_cmd_t *c);
+
 static bool inject_exec_cmd_h(const inject_cmd_t *c) {
-    int8_t dev = cmd_device(c->kind);
+    int8_t   dev       = cmd_device(c->kind);
+    int8_t   prev_dev  = last_dev;
+    uint16_t head      = ring_head;
+    uint16_t prev_pend = pending_pre_ms;
     if (c->kind != INJ_TYPE)
         type_cont = false;
     if (dev >= 0 && !(c->kind == INJ_TYPE && type_cont)) {
         pre_gap(hz_action_gap_ms(&hz_rng, last_dev >= 0 && dev != last_dev));
         last_dev = dev;
     }
+    bool ok = inject_exec_cmd_h_body(c);
+    if (ring_head == head) {
+        /* nothing queued (empty `type`, only non-US characters...): the gap
+           must not leak onto the next command */
+        pending_pre_ms = prev_pend;
+        last_dev       = prev_dev;
+    }
+    return ok;
+}
 
+static bool inject_exec_cmd_h_body(const inject_cmd_t *c) {
     switch (c->kind) {
         case INJ_TYPE:
             type_h(c->text);
@@ -904,6 +919,7 @@ static bool inject_meta(uint8_t itf, const char *line) {
             humanize_on    = meta_eq(arg, "on");
             type_cont      = false;
             last_dev       = -1;
+            pending_pre_ms = 0;
             tud_cdc_n_write_str(itf, "ok\r\n");
         } else {
             tud_cdc_n_write_str(itf, "err usage: /humanize on|off\r\n");

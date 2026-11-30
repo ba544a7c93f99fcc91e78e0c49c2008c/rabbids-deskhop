@@ -139,6 +139,36 @@ static void test_paths(void) {
     CHECK(ticks >= 40, "500 px move in only %d ticks", ticks);
     CHECK(mx < 100, "largest single report %d px", mx);
 
+    /* each axis only moves towards the target: an edge-clamped cursor still
+       ends exactly where an unclamped one would be clamped (corner idiom) */
+    static const int32_t edge[][4] = {
+        /* start x, y, dx, dy on a 1920x1080 screen */
+        {900, 500, -5000, -5000}, {100, 20, 1000, 0}, {1900, 1060, 300, 300},
+        {10, 10, -400, 900}, {960, 0, 0, -50}, {0, 540, 1919, 0},
+    };
+    for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); i++)
+        for (uint32_t seed = 1; seed <= 500; seed++) {
+            hz_rng_t rr;
+            hz_seed(&rr, seed);
+            hz_path_t pp;
+            hz_path_plan(&pp, &rr, edge[i][2], edge[i][3]);
+            int32_t cx = edge[i][0], cy = edge[i][1];
+            int16_t ox, oy;
+            uint32_t w;
+            while (hz_path_next(&pp, &ox, &oy, &w)) {
+                CHECK((edge[i][2] >= 0 ? ox >= 0 : ox <= 0) && (edge[i][3] >= 0 ? oy >= 0 : oy <= 0),
+                      "axis reversal (%d,%d) on move %d,%d", ox, oy, edge[i][2], edge[i][3]);
+                cx += ox;
+                cy += oy;
+                cx = cx < 0 ? 0 : (cx > 1919 ? 1919 : cx);
+                cy = cy < 0 ? 0 : (cy > 1079 ? 1079 : cy);
+            }
+            int32_t ex = edge[i][0] + edge[i][2], ey = edge[i][1] + edge[i][3];
+            ex = ex < 0 ? 0 : (ex > 1919 ? 1919 : ex);
+            ey = ey < 0 ? 0 : (ey > 1079 ? 1079 : ey);
+            CHECK(cx == ex && cy == ey, "edge case %zu seed %u ended (%d,%d) not (%d,%d)", i, seed, cx, cy, ex, ey);
+        }
+
     /* no move: no report at all */
     hz_rng_t r;
     hz_seed(&r, 1);
