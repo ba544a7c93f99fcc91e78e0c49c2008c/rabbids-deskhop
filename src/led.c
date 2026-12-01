@@ -49,10 +49,21 @@ static bool onboard_led_should_be_on(device_t *state) {
        whenever its PC receives HID traffic (local input, the other board,
        or COM injection), so both can flicker at once. */
     if (state->config.led_mode == LED_HID_ACTIVITY) {
+        static bool     in_burst;
+        static uint32_t burst_start;
         uint32_t now = time_us_32();
-        if (now - state->last_hid_tx_us >= hid_activity_window_us)
+
+        if (now - state->last_hid_tx_us >= hid_activity_window_us) {
+            in_burst = false;
             return false;
-        return ((now / hid_flicker_half_us) & 1) == 0;
+        }
+
+        /* Each burst starts ON, so even a single short keypress shows. */
+        if (!in_burst) {
+            in_burst    = true;
+            burst_start = now;
+        }
+        return (((now - burst_start) / hid_flicker_half_us) & 1) == 0;
     }
 
     if (state->active_output != BOARD_ROLE)
