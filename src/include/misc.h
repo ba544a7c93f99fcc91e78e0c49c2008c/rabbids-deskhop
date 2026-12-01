@@ -34,3 +34,4 @@ extern device_t global_state;
 void    blink_led(device_t *);
 void    restore_leds(device_t *);
 uint8_t toggle_led(void);
+void    note_hid_tx(device_t *);
