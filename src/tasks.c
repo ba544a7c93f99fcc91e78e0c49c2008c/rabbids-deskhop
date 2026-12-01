@@ -199,8 +199,13 @@ void process_hid_queue_task(device_t *state) {
     bool succeeded = tud_hid_n_report(packet.instance, packet.report_id, packet.data, packet.len);
 
     /* ... then we can remove it from the queue. Race conditions shouldn't happen [tm] */
-    if (succeeded)
+    if (succeeded) {
         queue_try_remove(&state->hid_queue_out, &packet);
+
+        /* Consumer/system control is user input; vendor (config) replies are not */
+        if (packet.instance != ITF_NUM_HID_VENDOR)
+            note_hid_tx(state);
+    }
 }
 
 /* Task that handles copying firmware from the other device to ours */

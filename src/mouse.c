@@ -421,8 +421,10 @@ void process_mouse_queue_task(device_t *state) {
         = tud_mouse_report(report.mode, report.buttons, report.x, report.y, report.wheel, report.pan);
 
     /* ... then we can remove it from the queue */
-    if (succeeded)
+    if (succeeded) {
         queue_try_remove(&state->mouse_queue, &report);
+        note_hid_tx(state);
+    }
 }
 
 void queue_mouse_report(mouse_report_t *report, device_t *state) {

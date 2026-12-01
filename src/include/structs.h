@@ -211,6 +211,7 @@ typedef struct {
     /* Onboard LED blinky (provide feedback when e.g. mouse connected) */
     int32_t  blinks_left;     // How many blink transitions are left
     uint32_t last_led_change; // Timestamp of the last time led state transitioned
+    volatile uint32_t last_hid_tx_us; // time_us_32() of the last HID report actually sent to our PC (core0 -> core1)
 } device_t;
 /*==============================================================================*/
 
@@ -250,6 +251,7 @@ enum led_mode_e {
     LED_LONG_IDLE     = 2,
     LED_STATUS_ONLY   = 3,
     LED_DISABLED      = 4,
+    LED_HID_ACTIVITY  = 5, /* Flicker while HID reports are sent to this board's PC */
 };
 
 extern const config_t default_config;

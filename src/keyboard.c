@@ -308,8 +308,10 @@ void process_kbd_queue_task(device_t *state) {
     bool succeeded = send_keyboard_report(&report);
 
     /* ... then we can remove it from the queue. Race conditions shouldn't happen [tm] */
-    if (succeeded)
+    if (succeeded) {
         queue_try_remove(&state->kbd_queue, &report);
+        note_hid_tx(state);
+    }
 }
 
 void queue_kbd_report(hid_keyboard_report_t *report, device_t *state) {

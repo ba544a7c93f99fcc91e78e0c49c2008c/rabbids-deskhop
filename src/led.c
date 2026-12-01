@@ -14,6 +14,16 @@
 static const uint64_t short_idle_timeout_us = 1000000;
 static const uint64_t long_idle_timeout_us = 120 * short_idle_timeout_us;
 
+/* LED_HID_ACTIVITY: how long after the last report the LED keeps flickering,
+   and the half-period of the flicker (~6 Hz, readable at a glance). */
+static const uint32_t hid_activity_window_us = 150000;
+static const uint32_t hid_flicker_half_us    = 80000;
+
+/* Called from core0 each time a HID report has really been handed to our PC. */
+void note_hid_tx(device_t *state) {
+    state->last_hid_tx_us = time_us_32();
+}
+
 /* ==================================================== *
  * ========== Update pico and keyboard LEDs  ========== *
  * ==================================================== */
@@ -35,6 +45,27 @@ void set_keyboard_leds(uint8_t requested_led_state, device_t *state) {
 }
 
 static bool onboard_led_should_be_on(device_t *state) {
+    /* Activity mode ignores the active output: this board's LED flickers
+       whenever its PC receives HID traffic (local input, the other board,
+       or COM injection), so both can flicker at once. */
+    if (state->config.led_mode == LED_HID_ACTIVITY) {
+        static bool     in_burst;
+        static uint32_t burst_start;
+        uint32_t now = time_us_32();
+
+        if (now - state->last_hid_tx_us >= hid_activity_window_us) {
+            in_burst = false;
+            return false;
+        }
+
+        /* Each burst starts ON, so even a single short keypress shows. */
+        if (!in_burst) {
+            in_burst    = true;
+            burst_start = now;
+        }
+        return (((now - burst_start) / hid_flicker_half_us) & 1) == 0;
+    }
+
     if (state->active_output != BOARD_ROLE)
         return false;
 
@@ -93,7 +124,9 @@ void blink_led(device_t *state) {
 }
 
 void led_sync_task(device_t *state) {
-    update_onboard_led(state);
+    /* Don't fight an ongoing status blink sequence */
+    if (state->blinks_left == 0)
+        update_onboard_led(state);
 
     /* Check if keyboard LEDs need to be updated */
     if (state->keyboard_connected) {

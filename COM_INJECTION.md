@@ -169,8 +169,9 @@ rien et répondent toujours en local (même file pleine).
 | `/help` (`/?`) | Référence lisible des commandes (le « contrat d'usage ») |
 | `/contract` | Grammaire compacte **parsable** : une ligne `contract <N>` puis N lignes, une par verbe |
 | `/status` | Instantané : `target`, `queued` (steps en file), `held_mod`/`held_keys`/`held_btn` (état tenu), `dropped` (lignes refusées cumulées) |
-| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole : 2 depuis `/bootsel`, 3 depuis `/humanize`, 4 depuis `/output`) |
+| `/version` | `DeskHop-inject <n> fw=<version>` (`n` = protocole : 2 depuis `/bootsel`, 3 depuis `/humanize`, 4 depuis `/output`, 5 depuis `/led`) |
 | `/output a\|b\|toggle` | Change la sortie active (clavier/souris physiques), comme le raccourci Arrêt défil ×2 + F1/F2/F3 ; appliqué sur core1 en ~10 ms (`output=` dans `/status`) ; `err switch locked` si le verrou (Ctrl droit + L) est actif |
+| `/led output\|short\|long\|status\|off\|activity` | Mode de la LED des **deux** cartes, enregistré en flash (champ 84 de la webconfig) ; `activity` : la LED d'une carte clignote tant que des rapports HID partent vers son PC (saisie locale, autre carte ou injection), ce qui montre quel PC travaille. A s'applique en ~10 ms et B suit par l'UART (`SET_VAL` puis `SAVE_CONFIG`, comme la webconfig). Refusé si le lien est coupé (`err led: link down …`) ou pendant une recopie firmware dans un sens ou l'autre (`err led: firmware copy …`). `led=` dans `/status` (carte A) |
 | `/humanize on\|off` | Rythmes humains et trajectoires courbes (**on** par défaut, voir §4b) ; `off` = cadence fixe historique |
 | `/bootsel [code]` | Redémarre A dans le bootloader USB, en deux temps (voir §1) |
 | `/abort` | **Arrêt d'urgence** : vide la file (même un `delay` en cours) et relâche immédiatement toutes les touches et tous les boutons sur **les deux** PC (réessayé tant que les files sont pleines) |
@@ -184,7 +185,8 @@ rien et répondent toujours en local (même file pleine).
 ```
 /status
 status target=remote queued=12 held_mod=0x01 held_keys=0 held_btn=0x01 dropped=0 \
-       log=on board=a output=a pc_a=up pc_b=up kbd=up mouse=up link=up ver=7997 peer_ver=7997
+       log=on board=a output=a pc_a=up pc_b=up kbd=up mouse=up link=up ver=7997 peer_ver=7997 \
+       humanize=on led=activity
 ```
 
 Champs de présence de `/status` :
@@ -192,6 +194,7 @@ Champs de présence de `/status` :
 - `pc_a` / `pc_b` : `up`/`down` = PC présent sur ce port ; `?` = port de l'**autre** carte alors que le lien est coupé (inconnu).
 - `kbd` / `mouse` : un clavier/une souris est branché **en entrée** (sur l'une ou l'autre carte).
 - `link` : heartbeat de l'autre carte frais (`up`) ou non (`down`).
+- `led` : mode de la LED de la carte A (`/led`) ; B reçoit le même à chaque `/led`.
 - `ver` / `peer_ver` : version du firmware de cette carte et de l'autre (heartbeat, 0 = inconnue).
 - `humanize` : `on`/`off` (§4b). `queued` compte aussi le `move`/`scroll` en cours d'émission.
 

@@ -27,6 +27,7 @@ void firmware_upgrade_task(device_t *);
 void inject_task(device_t *);
 void inject_note_output_switch(void);
 void inject_output_request_task(device_t *);
+void inject_led_request_task(device_t *);
 #endif
 void heartbeat_output_task(device_t *);
 void kick_watchdog_task(device_t *);

@@ -49,7 +49,7 @@
 static uint32_t dropped_lines;
 
 /* 2: /bootsel, ver=/peer_ver= in /status, fw= in /version */
-#define INJECT_PROTO_VERSION 4 /* 3: /humanize, humanize= in /status; 4: /output */
+#define INJECT_PROTO_VERSION 5 /* 3: /humanize, humanize= in /status; 4: /output; 5: /led, led= */
 #define INJECT_CDC_ITF       0        /* the single CDC/COM interface */
 #define PEER_LINK_TIMEOUT_US 3000000ULL /* heartbeats are 1 Hz; 3 missed = link down */
 
@@ -515,6 +515,77 @@ static void meta_output(uint8_t itf, const char *arg) {
     }
 }
 
+/* /led <mode>: onboard LED mode (config field 84) of BOTH boards, saved to
+   flash. Requested on core0 (CDC), applied on core1 by inject_led_request_task,
+   where the config is written (save_config) like the UART config handlers. The
+   other board gets the same SET_VAL + SAVE_CONFIG packets the web config sends
+   it through the proxy. Refused while a firmware copy runs either way: both
+   the copy and save_config use page_buffer. */
+#define LED_API_FIELD 84
+#define LED_REQ_NONE  0xFF
+static volatile uint8_t led_request = LED_REQ_NONE;
+
+static const struct {
+    const char *name;
+    uint8_t mode;
+} led_modes[] = {
+    {"output", LED_ACTIVE_OUTPUT}, {"short", LED_SHORT_IDLE}, {"long", LED_LONG_IDLE},
+    {"status", LED_STATUS_ONLY},   {"off", LED_DISABLED},     {"activity", LED_HID_ACTIVITY},
+};
+
+static const char *led_mode_name(uint8_t mode) {
+    for (unsigned i = 0; i < ARRAY_SIZE(led_modes); i++)
+        if (led_modes[i].mode == mode)
+            return led_modes[i].name;
+    return "?";
+}
+
+void inject_led_request_task(device_t *state) {
+    uint8_t mode = led_request;
+    if (mode == LED_REQ_NONE)
+        return;
+    led_request = LED_REQ_NONE;
+
+    /* Re-check on this core: a copy may have started since the request. */
+    if (state->fw.upgrade_in_progress)
+        return;
+
+    if (state->config.led_mode != mode) {
+        state->config.led_mode = mode;
+        save_config(state);
+    }
+    restore_leds(state);
+
+    uint8_t set_val[2] = {LED_API_FIELD, mode};
+    queue_packet(set_val, SET_VAL_MSG, sizeof(set_val));
+    queue_packet(set_val, SAVE_CONFIG_MSG, 0); /* no payload */
+}
+
+static void meta_led(uint8_t itf, const char *arg) {
+    while (*arg == ' ' || *arg == '\t')
+        arg++;
+
+    int mode = -1;
+    for (unsigned i = 0; i < ARRAY_SIZE(led_modes); i++)
+        if (meta_eq(arg, led_modes[i].name))
+            mode = led_modes[i].mode;
+
+    uint64_t now = time_us_64();
+    if (mode < 0) {
+        tud_cdc_n_write_str(itf, "err usage: /led output|short|long|status|off|activity\r\n");
+    } else if (!peer_link_up()) {
+        tud_cdc_n_write_str(itf, "err led: link down, the other board would not follow\r\n");
+    } else if (global_state.fw.upgrade_in_progress
+               || (global_state.fw_served_at != 0 && now - global_state.fw_served_at < BOOTSEL_COPY_GUARD_US)
+               || (global_state.peer_fw_version != 0
+                   && global_state.peer_fw_version < global_state._running_fw.version)) {
+        tud_cdc_n_write_str(itf, "err led: firmware copy pending or in progress, retry when peer_ver=ver\r\n");
+    } else {
+        led_request = (uint8_t)mode;
+        tud_cdc_n_write_str(itf, "ok\r\n"); /* applied within ~10 ms; /status led= */
+    }
+}
+
 /* Called on core1 (set_active_output / handle_output_select_msg). */
 void inject_note_output_switch(void) {
     output_switched = true;
@@ -851,6 +922,8 @@ static void meta_help(uint8_t itf) {
         "control: /help /contract /status /version /log on|off /abort /bootsel\r\n"
         "  /humanize on|off: human timings, curved mouse paths (default on)\r\n"
         "  /output a|b|toggle: switch the physical keyboard/mouse (like the hotkey)\r\n"
+        "  /led output|short|long|status|off|activity: onboard LED mode of both\r\n"
+        "  boards, saved to flash (activity: flickers while HID reaches that PC)\r\n"
         "  /abort drops the queue and releases everything on both PCs\r\n"
         "  /bootsel -> 'bootsel confirm <code>', then /bootsel <code> [force] (10 s)\r\n"
         "  reboots this board into the USB bootloader (RPI-RP2) to copy a new .uf2;\r\n"
@@ -901,7 +974,7 @@ static void meta_status(uint8_t itf) {
     snprintf(line, sizeof(line),
              "status target=%s queued=%u held_mod=0x%02X held_keys=%u held_btn=0x%02X "
              "dropped=%lu log=%s board=%c output=%c pc_a=%s pc_b=%s kbd=%s mouse=%s link=%s "
-             "ver=%u peer_ver=%u humanize=%s\r\n",
+             "ver=%u peer_ver=%u humanize=%s led=%s\r\n",
              cur_target == INJECT_TARGET_REMOTE ? "remote" : "local",
              (unsigned)pending_count(), (unsigned)held_mod, (unsigned)nkeys,
              (unsigned)held_btn, (unsigned long)dropped_lines,
@@ -912,7 +985,7 @@ static void meta_status(uint8_t itf) {
              any_kbd() ? "up" : "down", any_mouse() ? "up" : "down",
              peer_link_up() ? "up" : "down",
              (unsigned)global_state._running_fw.version, (unsigned)global_state.peer_fw_version,
-             humanize_on ? "on" : "off");
+             humanize_on ? "on" : "off", led_mode_name(global_state.config.led_mode));
     tud_cdc_n_write_str(itf, line);
 }
 
@@ -954,6 +1027,8 @@ static bool inject_meta(uint8_t itf, const char *line) {
         }
     } else if (meta_eq(c, "output")) {
         meta_output(itf, c + 6); /* past "output" */
+    } else if (meta_eq(c, "led")) {
+        meta_led(itf, c + 3); /* past "led" */
     } else if (meta_eq(c, "humanize")) {
         /* /humanize on|off : human timings and mouse paths (default on) */
         const char *arg = c + 8; /* past "humanize" */
