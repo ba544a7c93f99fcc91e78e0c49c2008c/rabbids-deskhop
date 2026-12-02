@@ -47,7 +47,7 @@ CONFIG_ = [
         2: "Long idle (2 minutes)",
         3: "Status blinks only",
         4: "Disabled",
-        5: "HID activity (flicker)",
+        5: "Focus + HID activity (flicker)",
     }, "uint8"),
 ]
 

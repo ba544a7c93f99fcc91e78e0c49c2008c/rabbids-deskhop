@@ -15,9 +15,9 @@ static const uint64_t short_idle_timeout_us = 1000000;
 static const uint64_t long_idle_timeout_us = 120 * short_idle_timeout_us;
 
 /* LED_HID_ACTIVITY: how long after the last report the LED keeps flickering,
-   and the half-period of the flicker (~6 Hz, readable at a glance). */
+   and the half-period of the fast flicker (10 Hz; led_activity_task runs at 100 Hz). */
 static const uint32_t hid_activity_window_us = 150000;
-static const uint32_t hid_flicker_half_us    = 80000;
+static const uint32_t hid_flicker_half_us    = 50000;
 
 /* Called from core0 each time a HID report has really been handed to our PC. */
 void note_hid_tx(device_t *state) {
@@ -45,25 +45,29 @@ void set_keyboard_leds(uint8_t requested_led_state, device_t *state) {
 }
 
 static bool onboard_led_should_be_on(device_t *state) {
-    /* Activity mode ignores the active output: this board's LED flickers
-       whenever its PC receives HID traffic (local input, the other board,
-       or COM injection), so both can flicker at once. */
+    /* Activity mode: steady ON while this board is the active output (focus),
+       OFF otherwise, and a fast flicker over that base while HID reports reach
+       this board's PC (local input, the other board or COM injection; so the
+       unfocused board flickers too when something is injected into its PC). */
     if (state->config.led_mode == LED_HID_ACTIVITY) {
         static bool     in_burst;
         static uint32_t burst_start;
         uint32_t now = time_us_32();
+        bool focused = state->active_output == BOARD_ROLE;
 
         if (now - state->last_hid_tx_us >= hid_activity_window_us) {
             in_burst = false;
-            return false;
+            return focused;
         }
 
-        /* Each burst starts ON, so even a single short keypress shows. */
         if (!in_burst) {
             in_burst    = true;
             burst_start = now;
         }
-        return (((now - burst_start) / hid_flicker_half_us) & 1) == 0;
+        /* Each burst starts by inverting the base state (OFF when focused, ON
+           otherwise), so even a single short keypress is visible. */
+        bool first_half = (((now - burst_start) / hid_flicker_half_us) & 1) == 0;
+        return first_half ? !focused : focused;
     }
 
     if (state->active_output != BOARD_ROLE)
@@ -165,4 +169,12 @@ void led_blinking_task(device_t *state) {
     /* Restore LEDs in the last pass */
     if (state->blinks_left == 0)
         restore_leds(state);
+}
+
+/* 100 Hz onboard LED refresh, only in activity mode: the 30 Hz led_sync_task is
+   too coarse for a 10 Hz flicker, and it also retries keyboard LED reports,
+   which must not run faster. */
+void led_activity_task(device_t *state) {
+    if (state->config.led_mode == LED_HID_ACTIVITY && state->blinks_left == 0)
+        update_onboard_led(state);
 }
