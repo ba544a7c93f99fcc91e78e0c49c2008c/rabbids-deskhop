@@ -318,14 +318,18 @@
  *                         left/right press is withheld at most this long (a
  *                         plain click is only shifted to its release). 100 ms
  *                         covers the measured human chords (0..81 ms; libinput
- *                         uses 50, too short for some users).
+ *                         uses 50, too short for some users). Measured again (2026-12-03, 31
+ *                         chords): 0..61 ms; plain clicks 60..290 ms long,
+ *                         never overlapping the other button.
  * MOUSE_CHORD_DOUBLE_MS:  max gap between the end of the first chord and the
- *                         start of the second.
+ *                         start of the second. Measured on the kiosk
+ *                         (2026-12-03): doubles 90..530 ms, lone chords
+ *                         >= 1.1 s apart -> 700 ms.
  * */
 
 #define MOUSE_CHORD_SWITCH     1
 #define MOUSE_CHORD_WINDOW_MS  100
-#define MOUSE_CHORD_DOUBLE_MS  500
+#define MOUSE_CHORD_DOUBLE_MS  700
 /* Pointer movement (mouse counts, |dx|+|dy|) while a press is withheld that
    flushes it at once, before the movement: a fast drag starts where the button
    went down. Chords are made with a still mouse; a few counts absorb jitter. */

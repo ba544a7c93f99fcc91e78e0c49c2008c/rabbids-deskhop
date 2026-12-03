@@ -181,13 +181,16 @@ Un accord seul ne fait rien (pas de faux positif) ; les clics de l'accord ne son
 transmis** à aucun PC ; la bascule a lieu au relâchement du 2e accord (rien ne reste enfoncé).
 
 Modèle : émulation du bouton du milieu de libinput (accord gauche + droit, 50 ms), fenêtre
-portée à **100 ms** : les accords mesurés sur le kiosque vont de 0 à 81 ms.
+portée à **100 ms**. Mesures sur le kiosque (2026-12-03, 31 accords, 47 clics) : écart gauche/droit
+0–61 ms (81 ms au plus lors d'un 1er relevé) ; pause entre les 2 accords d'un double 90–530 ms,
+accords isolés espacés d'au moins 1,1 s → fenêtre du double à 700 ms ; clics normaux de 60 à
+290 ms, jamais chevauchés par l'autre bouton.
 
 - Gauche ou droit enfoncé **seul** (aucun autre bouton) : appui **retenu** au plus 100 ms. L'autre
   bouton arrive dans la fenêtre → accord, avalé. Sinon l'appui part tel quel : au relâchement
   s'il est plus court (le clic est seulement décalé, jamais rallongé), à 100 ms sinon (tâche
   `mouse_chord_task`, 1 kHz, la souris immobile n'envoie plus de rapport).
-- 2e accord commencé **≤ 500 ms** après la fin du 1er → bascule ; un clic entre les deux annule.
+- 2e accord commencé **≤ 700 ms** après la fin du 1er → bascule ; un clic entre les deux annule.
 - Souris qui bouge de plus de 4 points (`MOUSE_CHORD_MOVE_FLUSH`) pendant qu'un appui est
   retenu : l'appui part **avant** le mouvement (un glisser rapide commence là où le bouton a été
   enfoncé ; le geste du menu circulaire aussi). Un accord se fait souris immobile ; 4 points
@@ -201,7 +204,7 @@ portée à **100 ms** : les accords mesurés sur le kiosque vont de 0 à 81 ms.
 ```c
 #define MOUSE_CHORD_SWITCH     1    // 0 = désactivé
 #define MOUSE_CHORD_WINDOW_MS  100  // écart max entre les 2 appuis d'un accord
-#define MOUSE_CHORD_DOUBLE_MS  500  // écart max entre la fin du 1er accord et le 2e
+#define MOUSE_CHORD_DOUBLE_MS  700  // écart max entre la fin du 1er accord et le 2e
 #define MOUSE_CHORD_MOVE_FLUSH 4    // mouvement qui libère tout de suite un appui retenu
 ```
 
