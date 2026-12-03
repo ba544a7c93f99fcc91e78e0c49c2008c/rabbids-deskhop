@@ -71,6 +71,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/inject_exec.c
   ${SRC_DIR}/humanize.c
   ${SRC_DIR}/leader.c
+  ${SRC_DIR}/chord.c
   ${SRC_DIR}/key_routing.c
   ${SRC_DIR}/setup.c
   ${SRC_DIR}/keyboard.c
