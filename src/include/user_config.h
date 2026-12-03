@@ -335,6 +335,21 @@
    went down. Chords are made with a still mouse; a few counts absorb jitter. */
 #define MOUSE_CHORD_MOVE_FLUSH 4
 
+/**================================================== *
+ * ============  "Dark room" onboard LEDs  ========== *
+ * ================================================== *
+ *
+ * LED_DARK_AFTER_S: after this many seconds without a human touching the
+ * keyboard or the mouse (on either board), the onboard LEDs of both boards stay
+ * off, so they don't light up the room. Not a sleep mode: switching, injection
+ * from the COM port and everything else keep working. The next real keypress
+ * or mouse movement lights them again at once (the board that has the device
+ * tells the other one over the UART). COM injection does not count as a human.
+ * 0 disables it.
+ * */
+
+#define LED_DARK_AFTER_S 1800
+
 
 /**================================================== *
  * ===============  Key Routing Rules  ============== *

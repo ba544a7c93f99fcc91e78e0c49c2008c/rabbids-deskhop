@@ -1,5 +1,8 @@
-test_leader
-test_inject
 *.o
-test_key_routing
 generated/
+test_chord
+test_humanize
+test_inject
+test_key_routing
+test_leader
+test_led_dark

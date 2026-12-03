@@ -19,6 +19,27 @@ static const uint64_t long_idle_timeout_us = 120 * short_idle_timeout_us;
 static const uint32_t hid_activity_window_us = 150000;
 static const uint32_t hid_flicker_half_us    = 50000;
 
+/* "Dark room": a human touched a local keyboard/mouse (core1, USB host). Tell
+   the other board at once when it may be dark, then at most once a second so
+   its idle timer follows ours. */
+static const uint32_t human_sync_ms = 1000;
+
+void note_human_input(device_t *state) {
+    uint32_t now = (uint32_t)(time_us_64() / 1000);
+    state->last_human_ms = now;
+    if (state->led_dark.dark || now - state->human_sent_ms >= human_sync_ms) {
+        state->human_sent_ms = now;
+        uart_packet_t packet = {.type = HUMAN_INPUT_MSG};
+        queue_try_add(&global_state.uart_tx_queue, &packet);
+    }
+    state->led_dark.dark = false; /* now, not at the next 30 Hz LED pass */
+}
+
+static bool leds_dark(device_t *state) {
+    return led_dark_step(&state->led_dark, (uint32_t)(time_us_64() / 1000), state->last_human_ms,
+                         (uint32_t)LED_DARK_AFTER_S * 1000u);
+}
+
 /* Called from core0 each time a HID report has really been handed to our PC. */
 void note_hid_tx(device_t *state) {
     state->last_hid_tx_us = time_us_32();
@@ -45,6 +66,9 @@ void set_keyboard_leds(uint8_t requested_led_state, device_t *state) {
 }
 
 static bool onboard_led_should_be_on(device_t *state) {
+    if (leds_dark(state))
+        return false;
+
     /* Activity mode: steady ON while this board is the active output (focus),
        OFF otherwise, and a fast flicker over that base while HID reports reach
        this board's PC (local input, the other board or COM injection; so the
@@ -113,7 +137,8 @@ void restore_leds(device_t *state) {
 }
 
 uint8_t toggle_led(void) {
-    uint8_t new_led_state = gpio_get(GPIO_LED_PIN) ^ 1;
+    /* Dark room: stays off, and so do the keyboard LEDs that mirror a blink */
+    uint8_t new_led_state = global_state.led_dark.dark ? 0 : gpio_get(GPIO_LED_PIN) ^ 1;
 
     if (global_state.config.led_mode != LED_DISABLED)
         gpio_put(GPIO_LED_PIN, new_led_state);

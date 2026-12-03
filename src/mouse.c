@@ -393,6 +393,10 @@ void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interfa
     /* Interpret the mouse HID report, extract and save values we need. */
     extract_report_values(raw_report, len, state, &values, iface);
 
+    /* Wakes the "dark room" LEDs; idle repeats of an unchanged report don't */
+    if (values.move_x || values.move_y || values.wheel || values.pan || values.buttons != state->chord.raw)
+        note_human_input(state);
+
     /* Double left+right chord: withhold / swallow those buttons (chord.c). */
     chord_cfg_t cfg = chord_cfg(state);
     chord_out_t co;

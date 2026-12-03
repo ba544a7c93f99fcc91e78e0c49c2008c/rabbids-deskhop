@@ -37,6 +37,7 @@ enum packet_type_e {
     REQUEST_BYTE_MSG     = 24,
     RESPONSE_BYTE_MSG    = 25,
     IDENTITY_SYNC_MSG    = 26,
+    HUMAN_INPUT_MSG      = 27, /* a human touched a local keyboard/mouse (wakes the LEDs) */
 };
 
 typedef enum {

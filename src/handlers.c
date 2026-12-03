@@ -397,6 +397,13 @@ void handle_response_byte_msg(uart_packet_t *packet, device_t *state) {
     state->fw.byte_done = true;
 }
 
+/* The other board's human touched its keyboard/mouse: keep our LEDs awake. */
+void handle_human_input_msg(uart_packet_t *packet, device_t *state) {
+    (void)packet;
+    state->last_human_ms = (uint32_t)(time_us_64() / 1000);
+    state->led_dark.dark = false;
+}
+
 /* Process a request to read a firmware package from flash */
 void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     uint16_t other_running_version = packet->data16[0];
