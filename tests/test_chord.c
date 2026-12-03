@@ -29,22 +29,23 @@ static int g_failures = 0;
 #define M 0x04
 #define MS(x) ((uint64_t)(x) * 1000u)
 
-static const chord_cfg_t CFG = {.enabled = true, .chord_window_ms = 100, .double_window_ms = 500};
+static const chord_cfg_t CFG = {.enabled = true, .chord_window_ms = 100, .double_window_ms = 500, .move_flush = 4};
 
 static chord_state_t S;
 static chord_out_t O;
 static uint64_t T;
 
 static void reset(void) { memset(&S, 0, sizeof S); memset(&O, 0, sizeof O); T = MS(1000); }
-static chord_result_t at(uint64_t ms, uint8_t b) { T += MS(ms); return chord_process(&S, &CFG, b, T, &O); }
+static chord_result_t at(uint64_t ms, uint8_t b) { T += MS(ms); return chord_process(&S, &CFG, b, 0, 0, T, &O); }
+static chord_result_t mv(uint64_t ms, uint8_t b, int dx, int dy) { T += MS(ms); return chord_process(&S, &CFG, b, dx, dy, T, &O); }
 
 /* A plain click: shifted to its release, never lost or lengthened. */
 static void test_plain_click(void) {
     reset();
     CHECK(at(0, L) == CHORD_PASS && O.out == 0, "left press withheld");
-    CHECK(at(60, 0) == CHORD_PASS && O.out == L && O.has_out2 && O.out2 == 0, "released: press then release replayed");
+    CHECK(at(60, 0) == CHORD_PASS && O.has_pre && O.pre == L && O.out == 0, "released: press then release replayed");
     CHECK(at(10, R) == CHORD_PASS && O.out == 0, "right press withheld");
-    CHECK(at(80, 0) == CHORD_PASS && O.out == R && O.has_out2 && O.out2 == 0, "right click replayed");
+    CHECK(at(80, 0) == CHORD_PASS && O.has_pre && O.pre == R && O.out == 0, "right click replayed");
 }
 
 /* Held past the window: released by the tick, then a normal hold / drag. */
@@ -82,7 +83,7 @@ static void test_single_chord(void) {
     CHECK(at(100, R) == CHORD_PASS && O.out == 0, "one released: still swallowed");
     CHECK(at(30, 0) == CHORD_PASS && O.out == 0, "both released: no switch");
     CHECK(at(2000, L) == CHORD_PASS && O.out == 0, "later click: withheld again (new pending)");
-    CHECK(at(50, 0) == CHORD_PASS && O.out == L && O.has_out2, "and replayed");
+    CHECK(at(50, 0) == CHORD_PASS && O.has_pre && O.pre == L && O.out == 0, "and replayed");
 }
 
 /* Two chords in a row: switch on the second release. */
@@ -130,10 +131,25 @@ static void test_measured_gaps(void) {
     }
 }
 
+/* A fast drag: the withheld press goes out BEFORE the movement. */
+static void test_drag_flush(void) {
+    reset();
+    at(0, L);
+    CHECK(mv(5, L, 1, -1) == CHORD_PASS && !O.has_pre && O.out == 0, "jitter (2 counts): still withheld");
+    CHECK(mv(5, L, 3, 0) == CHORD_PASS && O.has_pre && O.pre == L && O.out == L, "moves: press first, then the movement with it");
+    CHECK(S.state == CHORD_IDLE, "plain drag from now on");
+    CHECK(mv(5, L | R, 10, 0) == CHORD_PASS && O.out == (L | R), "right during the drag: passes");
+    /* jitter during a chord does not break it */
+    reset();
+    at(0, R);
+    mv(20, R, 1, 1);
+    CHECK(mv(20, R | L, 1, 0) == CHORD_PASS && S.state == CHORD_HELD && O.out == 0, "chord with jitter recognised");
+}
+
 static void test_disabled(void) {
     const chord_cfg_t off = {.enabled = false, .chord_window_ms = 100, .double_window_ms = 500};
     reset();
-    chord_process(&S, &off, L, T, &O);
+    chord_process(&S, &off, L, 0, 0, T, &O);
     CHECK(O.out == L, "disabled: pass-through");
     CHECK(!chord_tick(&S, &off, T + MS(500), &O), "disabled: no tick");
 }
@@ -147,6 +163,7 @@ int main(void) {
     test_double_chord();
     test_double_window();
     test_measured_gaps();
+    test_drag_flush();
     test_disabled();
     printf("  %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

@@ -188,6 +188,12 @@ portée à **100 ms** : les accords mesurés sur le kiosque vont de 0 à 81 ms.
   s'il est plus court (le clic est seulement décalé, jamais rallongé), à 100 ms sinon (tâche
   `mouse_chord_task`, 1 kHz, la souris immobile n'envoie plus de rapport).
 - 2e accord commencé **≤ 500 ms** après la fin du 1er → bascule ; un clic entre les deux annule.
+- Souris qui bouge de plus de 4 points (`MOUSE_CHORD_MOVE_FLUSH`) pendant qu'un appui est
+  retenu : l'appui part **avant** le mouvement (un glisser rapide commence là où le bouton a été
+  enfoncé ; le geste du menu circulaire aussi). Un accord se fait souris immobile ; 4 points
+  absorbent les tremblements.
+- Rapport de souris sans champ boutons : ce sont les boutons réellement enfoncés qui servent
+  (pas ceux transmis, qu'un appui retenu rendrait faux → faux clic).
 - Mouvements et autres boutons (milieu…) jamais retardés ; pas d'accord pendant un glisser
   (un bouton déjà enfoncé) ; désactivé en mode jeu ; `switch_lock` respecté ; LED qui clignote.
 - Accord en cours oublié au débranchement de la souris.
@@ -196,6 +202,7 @@ portée à **100 ms** : les accords mesurés sur le kiosque vont de 0 à 81 ms.
 #define MOUSE_CHORD_SWITCH     1    // 0 = désactivé
 #define MOUSE_CHORD_WINDOW_MS  100  // écart max entre les 2 appuis d'un accord
 #define MOUSE_CHORD_DOUBLE_MS  500  // écart max entre la fin du 1er accord et le 2e
+#define MOUSE_CHORD_MOVE_FLUSH 4    // mouvement qui libère tout de suite un appui retenu
 ```
 
 | Fichier | Rôle |

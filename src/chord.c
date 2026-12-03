@@ -20,9 +20,11 @@ static uint8_t visible(const chord_state_t *s, uint8_t raw) {
     return raw;
 }
 
+static uint32_t mag(int32_t v) { return v < 0 ? (uint32_t)-v : (uint32_t)v; }
+
 chord_result_t chord_process(chord_state_t *s, const chord_cfg_t *cfg, uint8_t buttons,
-                             uint64_t now_us, chord_out_t *o) {
-    o->has_out2 = false;
+                             int32_t dx, int32_t dy, uint64_t now_us, chord_out_t *o) {
+    o->has_pre = false;
     uint8_t prev = s->raw;
     s->raw = buttons;
 
@@ -44,6 +46,7 @@ chord_result_t chord_process(chord_state_t *s, const chord_cfg_t *cfg, uint8_t b
                 s->state = CHORD_PENDING;
                 s->pending = lr;
                 s->t_pending_us = now_us;
+                s->moved = 0;
             } else if (prev == 0 && buttons == CHORD_BTN_LR) {
                 /* both in the same report: a chord at once */
                 s->state = CHORD_HELD;
@@ -54,14 +57,25 @@ chord_result_t chord_process(chord_state_t *s, const chord_cfg_t *cfg, uint8_t b
         case CHORD_PENDING: {
             uint8_t other = CHORD_BTN_LR & (uint8_t)~s->pending;
             bool in_time = now_us - s->t_pending_us <= MS(cfg->chord_window_ms);
+            s->moved += mag(dx) + mag(dy);
+            if ((lr & s->pending) && !(lr & other) && s->moved > cfg->move_flush) {
+                /* the pointer moves (drag): press first, then this movement */
+                s->state = CHORD_IDLE;
+                s->armed = false;
+                o->has_pre = true;
+                o->pre = prev | s->pending;
+                o->out = buttons;
+                return CHORD_PASS;
+            }
             if ((lr & other) && (lr & s->pending) && in_time && (buttons & (uint8_t)~CHORD_BTN_LR) == 0) {
                 s->state = CHORD_HELD;  /* chord: both swallowed */
             } else if (!(lr & s->pending)) {
-                /* released before the other came: replay press, then release */
+                /* released before the other came: replay the press, then this
+                   report (the release) */
                 s->state = CHORD_IDLE;
-                o->out = buttons | s->pending;
-                o->has_out2 = true;
-                o->out2 = buttons;
+                o->has_pre = true;
+                o->pre = prev | s->pending;
+                o->out = buttons;
                 s->armed = false;
                 return CHORD_PASS;
             } else if (!in_time || (buttons & (uint8_t)~s->pending)) {
@@ -93,7 +107,7 @@ chord_result_t chord_process(chord_state_t *s, const chord_cfg_t *cfg, uint8_t b
 }
 
 bool chord_tick(chord_state_t *s, const chord_cfg_t *cfg, uint64_t now_us, chord_out_t *o) {
-    o->has_out2 = false;
+    o->has_pre = false;
     if (!cfg->enabled || s->state != CHORD_PENDING)
         return false;
     if (now_us - s->t_pending_us <= MS(cfg->chord_window_ms))

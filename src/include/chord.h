@@ -24,7 +24,10 @@
  *    first one switches the output, on release (nothing stays held on either
  *    PC). A lone chord does nothing: no false positive from a stray chord;
  *  - movement and the other buttons are never delayed; a chord started while
- *    another button is held (drag) is not recognised.
+ *    another button is held (drag) is not recognised;
+ *  - the pointer moving more than `move_flush` counts while a press is withheld
+ *    flushes that press BEFORE the movement (a fast drag starts where the
+ *    button went down; chords are made with a still mouse).
  *
  * Kept free of pico-sdk / TinyUSB so it can be unit-tested on the host. */
 
@@ -42,7 +45,7 @@ enum {
 };
 
 typedef enum {
-    CHORD_PASS = 0,  /* forward `out` (and `out2` if has_out2) */
+    CHORD_PASS = 0,  /* forward `out` (after `pre` if has_pre) */
     CHORD_SWITCH,    /* forward `out`, then toggle the output */
 } chord_result_t;
 
@@ -53,26 +56,28 @@ typedef struct {
     bool     armed;          /* a first chord ended: a second one switches */
     uint64_t t_pending_us;   /* when the withheld button went down */
     uint64_t t_chord_end_us; /* when the first chord was released */
+    uint32_t moved;          /* |dx|+|dy| accumulated while pending */
 } chord_state_t;
 
 typedef struct {
     bool     enabled;
     uint32_t chord_window_ms;  /* max gap between the two presses of a chord */
     uint32_t double_window_ms; /* max gap between the end of chord 1 and chord 2 */
+    uint32_t move_flush;       /* movement (counts) that flushes a withheld press */
 } chord_cfg_t;
 
-/* Output of one step: buttons to forward. When a withheld press must be
-   replayed before its release, two reports are needed: `out` (press) then
-   `out2` (release). */
+/* Output of one step: buttons to forward with this report. When a withheld
+   press must be replayed first, `has_pre` asks for a buttons-only report
+   `pre` sent BEFORE this report (and its movement). */
 typedef struct {
     uint8_t out;
-    bool    has_out2;
-    uint8_t out2;
+    bool    has_pre;
+    uint8_t pre;
 } chord_out_t;
 
-/* One mouse report with raw `buttons`. */
+/* One mouse report with raw `buttons` and its movement (dx, dy). */
 chord_result_t chord_process(chord_state_t *s, const chord_cfg_t *cfg, uint8_t buttons,
-                             uint64_t now_us, chord_out_t *o);
+                             int32_t dx, int32_t dy, uint64_t now_us, chord_out_t *o);
 
 /* Periodic call (no report needed): releases a withheld press whose window
    expired. Returns true if a report with `o->out` must be sent. */

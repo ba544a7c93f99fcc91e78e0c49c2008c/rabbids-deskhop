@@ -326,6 +326,10 @@
 #define MOUSE_CHORD_SWITCH     1
 #define MOUSE_CHORD_WINDOW_MS  100
 #define MOUSE_CHORD_DOUBLE_MS  500
+/* Pointer movement (mouse counts, |dx|+|dy|) while a press is withheld that
+   flushes it at once, before the movement: a fast drag starts where the button
+   went down. Chords are made with a still mouse; a few counts absorb jitter. */
+#define MOUSE_CHORD_MOVE_FLUSH 4
 
 
 /**================================================== *
