@@ -137,10 +137,11 @@ void restore_leds(device_t *state) {
 }
 
 uint8_t toggle_led(void) {
-    uint8_t new_led_state = gpio_get(GPIO_LED_PIN) ^ 1;
+    /* Dark room: stays off, and so do the keyboard LEDs that mirror a blink */
+    uint8_t new_led_state = global_state.led_dark.dark ? 0 : gpio_get(GPIO_LED_PIN) ^ 1;
 
     if (global_state.config.led_mode != LED_DISABLED)
-        gpio_put(GPIO_LED_PIN, new_led_state && !global_state.led_dark.dark);
+        gpio_put(GPIO_LED_PIN, new_led_state);
 
     return new_led_state;
 }

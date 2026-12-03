@@ -451,7 +451,12 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     if (length < KBD_REPORT_LENGTH)
         return;
 
-    note_human_input(state); /* wakes the "dark room" LEDs */
+    /* Wakes the "dark room" LEDs; idle repeats of an unchanged report don't */
+    static uint8_t last_kbd[MAX_DEVICES][KBD_REPORT_LENGTH];
+    if (itf < MAX_DEVICES && memcmp(last_kbd[itf], raw_report, KBD_REPORT_LENGTH)) {
+        memcpy(last_kbd[itf], raw_report, KBD_REPORT_LENGTH);
+        note_human_input(state);
+    }
 
     /* No more keys accepted if we're about to reboot */
     if (global_state.reboot_requested)
@@ -501,12 +506,12 @@ void process_consumer_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     /* Consumer interfaces may omit the report ID. */
     int data_len = length - iface->uses_report_id;
 
-    note_human_input(&global_state);
-
     if (data_len <= 0)
         return;
 
     uint8_t *data = raw_report + iface->uses_report_id;
+    if (data[0] || (data_len > 1 && data[1]))
+        note_human_input(&global_state); /* a key down (not an idle all-zero report) */
     uint8_t new_report[CONSUMER_CONTROL_LENGTH] = {0};
     uint16_t *report_ptr = (uint16_t *)new_report;
     device_t *state = &global_state;
@@ -538,12 +543,12 @@ void process_consumer_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 void process_system_report(uint8_t *raw_report, int length, uint8_t itf, hid_interface_t *iface) {
     int data_len = length - iface->uses_report_id;
 
-    note_human_input(&global_state);
-
     if (data_len < SYSTEM_CONTROL_LENGTH)
         return;
 
     uint8_t *data = raw_report + iface->uses_report_id;
+    if (data[0])
+        note_human_input(&global_state); /* a key down (not an idle all-zero report) */
     uint16_t new_report = data[0];
     uint8_t *report_ptr = (uint8_t *)&new_report;
     device_t *state = &global_state;
