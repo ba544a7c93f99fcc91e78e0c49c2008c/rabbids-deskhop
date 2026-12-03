@@ -89,6 +89,7 @@ const uart_handler_t uart_handler[] = {
     {.type = FIRMWARE_UPGRADE_MSG, .handler = handle_fw_upgrade_msg},
 
     {.type = HEARTBEAT_MSG, .handler = handle_heartbeat_msg},
+    {.type = HUMAN_INPUT_MSG, .handler = handle_human_input_msg},
     {.type = PROXY_PACKET_MSG, .handler = handle_proxy_msg},
 };
 

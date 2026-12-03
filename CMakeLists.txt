@@ -78,6 +78,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/mouse.c
   ${SRC_DIR}/tasks.c
   ${SRC_DIR}/led.c
+  ${SRC_DIR}/led_dark.c
   ${SRC_DIR}/uart.c
   ${SRC_DIR}/usb.c
   ${SRC_DIR}/main.c

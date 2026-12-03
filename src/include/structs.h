@@ -14,6 +14,7 @@
 #include "flash.h"
 #include "leader.h"
 #include "chord.h"
+#include "led_dark.h"
 #include "key_routing.h"
 #include "packet.h"
 #include "screen.h"
@@ -190,6 +191,12 @@ typedef struct {
     /* Mouse output switching: double left+right chord (chord.c). Only the
        board that has the physical mouse runs it (process_mouse_report). */
     chord_state_t chord;
+
+    /* "Dark room" LEDs (led_dark.c): onboard LED off after LED_DARK_AFTER_S
+       without a human touching the keyboard or mouse on either board. Core1 only. */
+    led_dark_t led_dark;
+    uint32_t   last_human_ms;  // time_us_64()/1000 of the last physical input (local or peer)
+    uint32_t   human_sent_ms;  // when we last told the other board about local input
 
     /* Key routing rules (key_routing.conf, key_routing.c, keyboard.c send_key):
        strict, always applied. */

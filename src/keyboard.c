@@ -451,6 +451,8 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     if (length < KBD_REPORT_LENGTH)
         return;
 
+    note_human_input(state); /* wakes the "dark room" LEDs */
+
     /* No more keys accepted if we're about to reboot */
     if (global_state.reboot_requested)
         return;
@@ -499,6 +501,8 @@ void process_consumer_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     /* Consumer interfaces may omit the report ID. */
     int data_len = length - iface->uses_report_id;
 
+    note_human_input(&global_state);
+
     if (data_len <= 0)
         return;
 
@@ -533,6 +537,8 @@ void process_consumer_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
 void process_system_report(uint8_t *raw_report, int length, uint8_t itf, hid_interface_t *iface) {
     int data_len = length - iface->uses_report_id;
+
+    note_human_input(&global_state);
 
     if (data_len < SYSTEM_CONTROL_LENGTH)
         return;
