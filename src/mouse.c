@@ -356,6 +356,33 @@ mouse_report_t create_mouse_report(device_t *state, mouse_values_t *values) {
     return mouse_report;
 }
 
+/* ==================================================== *
+ * Mouse chord output switching (chord.c)
+ * ==================================================== */
+
+static chord_cfg_t chord_cfg(const device_t *state) {
+    return (chord_cfg_t){.enabled          = MOUSE_CHORD_SWITCH && !state->gaming_mode,
+                         .chord_window_ms  = MOUSE_CHORD_WINDOW_MS,
+                         .double_window_ms = MOUSE_CHORD_DOUBLE_MS};
+}
+
+/* A buttons-only report (no movement) to the active output. */
+static void send_mouse_buttons(device_t *state, uint8_t buttons) {
+    mouse_values_t v = {.buttons = buttons};
+    mouse_report_t report = create_mouse_report(state, &v);
+    output_mouse_report(&report, state);
+    state->mouse_buttons = buttons;
+}
+
+/* Releases a withheld left/right press once its chord window expired (the
+   mouse may send no report while the button is simply held). */
+void mouse_chord_task(device_t *state) {
+    chord_cfg_t cfg = chord_cfg(state);
+    chord_out_t co;
+    if (chord_tick(&state->chord, &cfg, time_us_64(), &co))
+        send_mouse_buttons(state, co.out);
+}
+
 void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interface_t *iface) {
     mouse_values_t values = {0};
     device_t *state = &global_state;
@@ -363,13 +390,24 @@ void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interfa
     /* Interpret the mouse HID report, extract and save values we need. */
     extract_report_values(raw_report, len, state, &values, iface);
 
+    /* Double left+right chord: withhold / swallow those buttons (chord.c). */
+    chord_cfg_t cfg = chord_cfg(state);
+    chord_out_t co;
+    bool chord_switch = chord_process(&state->chord, &cfg, values.buttons, time_us_64(), &co) == CHORD_SWITCH;
+    if (co.has_out2) {
+        send_mouse_buttons(state, co.out); /* withheld press replayed, its release follows */
+        values.buttons = co.out2;
+    } else {
+        values.buttons = co.out;
+    }
+
     /* If nothing changed, don't send a report. This prevents composite keyboards
        (e.g. QMK) that expose a mouse HID interface from generating spurious
        absolute position reports when they send zero-movement mouse reports during
        keyboard events. */
     if (values.move_x == 0 && values.move_y == 0 &&
         values.wheel == 0 && values.pan == 0 &&
-        values.buttons == state->mouse_buttons) {
+        values.buttons == state->mouse_buttons && !chord_switch) {
         return;
     }
 
@@ -385,6 +423,12 @@ void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interfa
     /* We use the mouse to switch outputs, if switch_direction is LEFT or RIGHT */
     if (switch_direction != NONE)
         do_screen_switch(state, switch_direction);
+
+    /* Second chord released: toggle (nothing was held on either PC). */
+    if (chord_switch && !state->switch_lock) {
+        blink_led(state);
+        output_toggle_hotkey_handler(state, NULL);
+    }
 }
 
 /* ==================================================== *

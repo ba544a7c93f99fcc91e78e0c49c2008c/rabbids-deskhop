@@ -171,3 +171,37 @@ après le flash pour appliquer la nouvelle valeur.
 
 > Note : la version de config passe à 9 (commune avec la réplication d'identité
 > USB) → réglages réinitialisés au premier démarrage après mise à jour.
+
+---
+
+## Bascule à la souris : double accord gauche + droit
+
+**Gauche + droit ensemble, deux fois de suite** (comme le double-tap du leader) → **toggle A↔B**.
+Un accord seul ne fait rien (pas de faux positif) ; les clics de l'accord ne sont **jamais
+transmis** à aucun PC ; la bascule a lieu au relâchement du 2e accord (rien ne reste enfoncé).
+
+Modèle : émulation du bouton du milieu de libinput (accord gauche + droit, 50 ms), fenêtre
+portée à **100 ms** : les accords mesurés sur le kiosque vont de 0 à 81 ms.
+
+- Gauche ou droit enfoncé **seul** (aucun autre bouton) : appui **retenu** au plus 100 ms. L'autre
+  bouton arrive dans la fenêtre → accord, avalé. Sinon l'appui part tel quel : au relâchement
+  s'il est plus court (le clic est seulement décalé, jamais rallongé), à 100 ms sinon (tâche
+  `mouse_chord_task`, 1 kHz, la souris immobile n'envoie plus de rapport).
+- 2e accord commencé **≤ 500 ms** après la fin du 1er → bascule ; un clic entre les deux annule.
+- Mouvements et autres boutons (milieu…) jamais retardés ; pas d'accord pendant un glisser
+  (un bouton déjà enfoncé) ; désactivé en mode jeu ; `switch_lock` respecté ; LED qui clignote.
+- Accord en cours oublié au débranchement de la souris.
+
+```c
+#define MOUSE_CHORD_SWITCH     1    // 0 = désactivé
+#define MOUSE_CHORD_WINDOW_MS  100  // écart max entre les 2 appuis d'un accord
+#define MOUSE_CHORD_DOUBLE_MS  500  // écart max entre la fin du 1er accord et le 2e
+```
+
+| Fichier | Rôle |
+|---|---|
+| `src/chord.c`, `src/include/chord.h` | Machine à états pure `chord_process` / `chord_tick` |
+| `tests/test_chord.c` | Tests (clic simple, maintien, glisser, autres boutons, accord seul, double, fenêtres, écarts mesurés) |
+| `src/mouse.c` | `process_mouse_report` (avant le filtre « rien n'a changé »), `mouse_chord_task`, bascule |
+| `src/main.c` | Tâche `mouse_chord_task` (cœur 1, comme le traitement souris) |
+| `src/usb.c` | Remise à zéro au débranchement de la souris |

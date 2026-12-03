@@ -70,6 +70,7 @@ void core1_main() {
         [7] = {.exec = &identity_capture_task,   .frequency = _HZ(20)},      // | Read a connected keyboard's USB identity
         [8] = {.exec = &identity_send_task,      .frequency = _HZ(500)},     // | Stream captured identity to the other board
         [9] = {.exec = &led_activity_task,       .frequency = _HZ(100)},     // | Fast LED refresh for the HID activity flicker
+        [10] = {.exec = &mouse_chord_task,       .frequency = _HZ(1000)},    // | Release a withheld click once its chord window expires
 #ifdef DH_INJECT
         {.exec = &inject_output_request_task,    .frequency = _HZ(100)},     // | Apply a /output request from the COM port
         {.exec = &inject_led_request_task,       .frequency = _HZ(100)},     // | Apply a /led request from the COM port

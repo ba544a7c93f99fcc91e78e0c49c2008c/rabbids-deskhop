@@ -190,6 +190,8 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
 
         case HID_ITF_PROTOCOL_MOUSE:
             global_state.mouse_connected = false;
+            /* forget a chord in progress: its tick would replay a withheld click */
+            memset(&global_state.chord, 0, sizeof(global_state.chord));
             break;
     }
 

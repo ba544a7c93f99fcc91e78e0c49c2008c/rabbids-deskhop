@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "flash.h"
 #include "leader.h"
+#include "chord.h"
 #include "key_routing.h"
 #include "packet.h"
 #include "screen.h"
@@ -185,6 +186,10 @@ typedef struct {
     /* Leader-key output switching (anti-phantom). Pure state machine in leader.c:
        tap(s) of the leader key are withheld from the PC, a selector then switches. */
     leader_state_t leader[MAX_DEVICES];
+
+    /* Mouse output switching: double left+right chord (chord.c). Only the
+       board that has the physical mouse runs it (process_mouse_report). */
+    chord_state_t chord;
 
     /* Key routing rules (key_routing.conf, key_routing.c, keyboard.c send_key):
        strict, always applied. */

@@ -304,6 +304,29 @@
 
 #define SWITCH_HOTKEY_ONLY 1
 
+/**================================================== *
+ * ==========  Mouse chord output switching  ========== *
+ * ================================================== *
+ *
+ * Press left+right together, TWICE in a row, to toggle the output (like the
+ * keyboard leader's double tap: a lone chord does nothing). The chord is
+ * swallowed: neither computer ever sees those clicks. Modelled on libinput's
+ * middle-button emulation (chord.c):
+ *
+ * MOUSE_CHORD_SWITCH:     [0, 1] - 1 enabled (off in gaming mode)
+ * MOUSE_CHORD_WINDOW_MS:  max gap between the two presses of a chord. A lone
+ *                         left/right press is withheld at most this long (a
+ *                         plain click is only shifted to its release). 100 ms
+ *                         covers the measured human chords (0..81 ms; libinput
+ *                         uses 50, too short for some users).
+ * MOUSE_CHORD_DOUBLE_MS:  max gap between the end of the first chord and the
+ *                         start of the second.
+ * */
+
+#define MOUSE_CHORD_SWITCH     1
+#define MOUSE_CHORD_WINDOW_MS  100
+#define MOUSE_CHORD_DOUBLE_MS  500
+
 
 /**================================================== *
  * ===============  Key Routing Rules  ============== *
